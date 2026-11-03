@@ -131,17 +131,18 @@ func SetupRoutes(r *gin.Engine) {
 			}
 
 			// Lark Config routes
-			larkConfigHandler := handlers.NewLarkConfigHandler()
-			larkConfigs := protected.Group("/lark-configs")
-			{
-				larkConfigs.GET("", larkConfigHandler.GetLarkConfigs)
-				larkConfigs.GET("/:id", larkConfigHandler.GetLarkConfig)
-				larkConfigs.POST("", larkConfigHandler.CreateLarkConfig)
-				larkConfigs.PUT("/:id", larkConfigHandler.UpdateLarkConfig)
-				larkConfigs.DELETE("/:id", larkConfigHandler.DeleteLarkConfig)
-				larkConfigs.POST("/:id/test", larkConfigHandler.TestLarkConfig)
-				larkConfigs.POST("/:id/set-default", larkConfigHandler.SetDefaultLarkConfig)
+			channelHandler := handlers.NewChannelHandler()
+			registerChannelRoutes := func(g *gin.RouterGroup) {
+				g.GET("", channelHandler.GetChannels)
+				g.GET("/:id", channelHandler.GetChannel)
+				g.POST("", channelHandler.CreateChannel)
+				g.PUT("/:id", channelHandler.UpdateChannel)
+				g.DELETE("/:id", channelHandler.DeleteChannel)
+				g.POST("/:id/test", channelHandler.TestChannel)
+				g.POST("/:id/set-default", channelHandler.SetDefaultChannel)
 			}
+			registerChannelRoutes(protected.Group("/channels"))
+			registerChannelRoutes(protected.Group("/lark-configs")) // compat alias
 
 			// System Config routes
 			systemConfigHandler := handlers.NewSystemConfigHandler()

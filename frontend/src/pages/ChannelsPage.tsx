@@ -17,27 +17,32 @@ import {
   ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { larkConfigApi, LarkConfig } from '../services/api';
-import LarkConfigEditDialog from '../components/LarkConfigEditDialog';
+import { channelApi, Channel } from '../services/api';
+import ChannelEditDialog from '../components/ChannelEditDialog';
 import PageHeader from '../components/PageHeader';
 
 const { Text } = Typography;
 
-export default function LarkConfigPage() {
+const typeLabel: Record<string, string> = {
+  lark: '飞书',
+  teams: 'Teams',
+};
+
+export default function ChannelsPage() {
   const queryClient = useQueryClient();
   const { message, modal } = App.useApp();
   const [editModalOpen, setEditModalOpen] = useState(false);
-  const [selectedConfig, setSelectedConfig] = useState<LarkConfig | null>(null);
+  const [selectedConfig, setSelectedConfig] = useState<Channel | null>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['lark-configs'],
-    queryFn: () => larkConfigApi.getAll().then(res => res.data.data),
+    queryKey: ['channels'],
+    queryFn: () => channelApi.getAll().then((res) => res.data.data),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => larkConfigApi.delete(id),
+    mutationFn: (id: number) => channelApi.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['lark-configs'] });
+      queryClient.invalidateQueries({ queryKey: ['channels'] });
       message.success('删除成功');
     },
     onError: (error: any) => {
@@ -46,13 +51,13 @@ export default function LarkConfigPage() {
   });
 
   const testMutation = useMutation({
-    mutationFn: (id: number) => larkConfigApi.test(id),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['lark-configs'] });
-      if (data.data.success) {
+    mutationFn: (id: number) => channelApi.test(id),
+    onSuccess: (resp) => {
+      queryClient.invalidateQueries({ queryKey: ['channels'] });
+      if (resp.data.success) {
         message.success('连接测试成功');
       } else {
-        message.error(data.data.error || '连接测试失败');
+        message.error(resp.data.error || '连接测试失败');
       }
     },
     onError: () => {
@@ -61,21 +66,21 @@ export default function LarkConfigPage() {
   });
 
   const setDefaultMutation = useMutation({
-    mutationFn: (id: number) => larkConfigApi.setDefault(id),
+    mutationFn: (id: number) => channelApi.setDefault(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['lark-configs'] });
-      message.success('已设置为默认配置');
+      queryClient.invalidateQueries({ queryKey: ['channels'] });
+      message.success('已设置为默认渠道');
     },
     onError: () => {
       message.error('设置失败');
     },
   });
 
-  const handleDelete = (config: LarkConfig) => {
+  const handleDelete = (config: Channel) => {
     modal.confirm({
       title: '确认删除',
       icon: <ExclamationCircleOutlined />,
-      content: `确定要删除告警配置 "${config.name}" 吗？如果有规则使用此配置，将无法删除。`,
+      content: `确定要删除通知渠道 "${config.name}" 吗？如果有规则使用此渠道，将无法删除。`,
       okText: '确认删除',
       okType: 'danger',
       cancelText: '取消',
@@ -83,16 +88,18 @@ export default function LarkConfigPage() {
     });
   };
 
-  const columns: ColumnsType<LarkConfig> = [
+  const columns: ColumnsType<Channel> = [
+    { title: 'ID', dataIndex: 'id', width: 70 },
     {
-      title: 'ID',
-      dataIndex: 'id',
-      width: 70,
-    },
-    {
-      title: '配置名称',
+      title: '名称',
       dataIndex: 'name',
       render: (name: string) => <Text strong>{name}</Text>,
+    },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      width: 100,
+      render: (t: string) => <Tag>{typeLabel[t] || t}</Tag>,
     },
     {
       title: 'Webhook URL',
@@ -100,27 +107,33 @@ export default function LarkConfigPage() {
       ellipsis: true,
       render: (url: string) => (
         <Tooltip title={url}>
-          <Text code style={{ maxWidth: 300, display: 'inline-block' }}>{url}</Text>
+          <Text code style={{ maxWidth: 280, display: 'inline-block' }}>
+            {url}
+          </Text>
         </Tooltip>
       ),
+    },
+    {
+      title: '引用',
+      dataIndex: 'usage_count',
+      width: 70,
+      render: (n?: number) => n ?? 0,
     },
     {
       title: '状态',
       dataIndex: 'enabled',
       width: 90,
       render: (enabled: boolean) => (
-        <Tag color={enabled ? 'success' : 'default'}>
-          {enabled ? '启用' : '禁用'}
-        </Tag>
+        <Tag color={enabled ? 'success' : 'default'}>{enabled ? '启用' : '禁用'}</Tag>
       ),
     },
     {
-      title: '测试状态',
+      title: '测试',
       dataIndex: 'test_status',
-      width: 100,
+      width: 90,
       render: (status: string) => (
         <Tag color={status === 'success' ? 'success' : status === 'failed' ? 'error' : 'default'}>
-          {status === 'success' ? '成功' : status === 'failed' ? '失败' : '未测试'}
+          {status === 'success' ? '成功' : status === 'failed' ? '失败' : '未测'}
         </Tag>
       ),
     },
@@ -129,11 +142,7 @@ export default function LarkConfigPage() {
       dataIndex: 'is_default',
       width: 70,
       render: (isDefault: boolean) =>
-        isDefault ? (
-          <StarFilled style={{ color: '#faad14' }} />
-        ) : (
-          <StarOutlined style={{ color: '#d9d9d9' }} />
-        ),
+        isDefault ? <StarFilled style={{ color: '#faad14' }} /> : <StarOutlined style={{ color: '#d9d9d9' }} />,
     },
     {
       title: '操作',
@@ -150,11 +159,7 @@ export default function LarkConfigPage() {
           </Tooltip>
           {!record.is_default && (
             <Tooltip title="设为默认">
-              <Button
-                type="text"
-                icon={<StarOutlined />}
-                onClick={() => setDefaultMutation.mutate(record.id)}
-              />
+              <Button type="text" icon={<StarOutlined />} onClick={() => setDefaultMutation.mutate(record.id)} />
             </Tooltip>
           )}
           <Tooltip title="编辑">
@@ -168,12 +173,7 @@ export default function LarkConfigPage() {
             />
           </Tooltip>
           <Tooltip title="删除">
-            <Button
-              type="text"
-              danger
-              icon={<DeleteOutlined />}
-              onClick={() => handleDelete(record)}
-            />
+            <Button type="text" danger icon={<DeleteOutlined />} onClick={() => handleDelete(record)} />
           </Tooltip>
         </Space>
       ),
@@ -183,8 +183,8 @@ export default function LarkConfigPage() {
   return (
     <div>
       <PageHeader
-        title="告警配置"
-        description="管理告警通知渠道（Webhook）与默认配置。"
+        title="通知渠道"
+        description="管理飞书 / Microsoft Teams Webhook 通知渠道。"
         extra={
           <Button
             type="primary"
@@ -194,7 +194,7 @@ export default function LarkConfigPage() {
               setEditModalOpen(true);
             }}
           >
-            新建告警配置
+            新建渠道
           </Button>
         }
       />
@@ -205,18 +205,16 @@ export default function LarkConfigPage() {
         rowKey="id"
         loading={isLoading}
         pagination={false}
-        locale={{
-          emptyText: '暂无配置，点击"新建告警配置"创建第一个告警配置',
-        }}
+        locale={{ emptyText: '暂无渠道，点击「新建渠道」添加' }}
       />
 
-      <LarkConfigEditDialog
+      <ChannelEditDialog
         open={editModalOpen}
         onOpenChange={setEditModalOpen}
         config={selectedConfig}
         onSuccess={() => {
           setEditModalOpen(false);
-          queryClient.invalidateQueries({ queryKey: ['lark-configs'] });
+          queryClient.invalidateQueries({ queryKey: ['channels'] });
         }}
       />
     </div>

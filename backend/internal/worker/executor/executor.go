@@ -39,7 +39,6 @@ type Executor struct {
 	esConfigService     *es_config.Service
 	ruleService         *rule.Service
 	alertService        *alert.Service
-	notifier            *notifier.LarkClient
 	batchSize           int
 	retryTimes          int
 }
@@ -117,27 +116,11 @@ func (e *Executor) ExecuteRuleWithOptions(ctx context.Context, ruleModel *models
 
 	e.recordAttemptMarker(ruleModel, currentTime)
 
-	// Get webhook URL from config or fallback to direct URL
-	webhookURL := ruleModel.LarkWebhook
-	if ruleModel.LarkConfigID != nil && ruleModel.LarkConfig != nil && ruleModel.LarkConfig.Enabled {
-		webhookURL = ruleModel.LarkConfig.WebhookURL
-		slog.Info("Using Lark config webhook", "rule_id", ruleModel.ID, "lark_config_id", *ruleModel.LarkConfigID, "webhook_url", webhookURL)
-	} else if ruleModel.LarkWebhook != "" {
-		slog.Info("Using direct webhook", "rule_id", ruleModel.ID, "webhook_url", ruleModel.LarkWebhook)
-	}
-
-	if webhookURL == "" {
-		errMsg := fmt.Sprintf("no webhook URL configured for rule: lark_webhook=%s, lark_config_id=%v, lark_config_loaded=%v, lark_config_enabled=%v",
-			ruleModel.LarkWebhook,
-			ruleModel.LarkConfigID,
-			ruleModel.LarkConfig != nil,
-			ruleModel.LarkConfig != nil && ruleModel.LarkConfig.Enabled)
-		slog.Error("No webhook URL configured", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "details", errMsg)
+	if !notifier.HasNotificationTarget(ruleModel) {
+		errMsg := "no notification channel or legacy lark_webhook configured for rule"
+		slog.Error("No notification target configured", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "channel_count", len(ruleModel.Channels))
 		return fmt.Errorf("%s", errMsg)
 	}
-
-	// Create notifier for this rule
-	e.notifier = notifier.NewLarkClient(webhookURL)
 
 	// Get query service based on rule's ES config
 	queryService, err := e.getQueryService(ruleModel)
@@ -195,23 +178,7 @@ func (e *Executor) sendAlertAsync(ruleModel *models.Rule, logs []map[string]inte
 		logsForNotify = logsForNotify[:10]
 	}
 
-	// Get webhook URL from config or fallback to direct URL
-	webhookURL := ruleModel.LarkWebhook
-	if ruleModel.LarkConfigID != nil && ruleModel.LarkConfig != nil && ruleModel.LarkConfig.Enabled {
-		webhookURL = ruleModel.LarkConfig.WebhookURL
-		slog.Info("Using Lark config webhook in sendAlertAsync", "rule_id", ruleModel.ID, "lark_config_id", *ruleModel.LarkConfigID, "webhook_url", webhookURL)
-	} else if ruleModel.LarkWebhook != "" {
-		slog.Info("Using direct webhook in sendAlertAsync", "rule_id", ruleModel.ID, "webhook_url", ruleModel.LarkWebhook)
-	}
-
-	if webhookURL == "" {
-		slog.Error("No webhook URL configured for rule in sendAlertAsync", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name)
-		return
-	}
-
-	// Create notifier for this alert
-	notifier := notifier.NewLarkClient(webhookURL)
-	slog.Info("Sending alert notification", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "webhook_url", webhookURL, "retry_times", e.retryTimes)
+	slog.Info("Sending alert notification", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "channel_count", len(ruleModel.Channels), "retry_times", e.retryTimes)
 
 	sendTimeout := 20 * time.Second
 	if config.AppConfig != nil && config.AppConfig.Worker.AlertSendTimeoutSeconds > 0 {
@@ -222,11 +189,10 @@ func (e *Executor) sendAlertAsync(ruleModel *models.Rule, logs []map[string]inte
 	defer cancel()
 
 	err := func() error {
-		// notifier 内部 http client 有 timeout；这里再用 context 做整体兜底
 		type result struct{ err error }
 		ch := make(chan result, 1)
 		go func() {
-			ch <- result{err: notifier.SendAlert(ruleModel.Name, ruleModel.IndexPattern, logsForNotify, originalLogCount, fromTime, toTime, e.retryTimes)}
+			ch <- result{err: notifier.DispatchAlert(ruleModel, logsForNotify, originalLogCount, fromTime, toTime, e.retryTimes)}
 		}()
 
 		select {

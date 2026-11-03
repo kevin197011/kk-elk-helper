@@ -63,9 +63,9 @@ export default function Layout({ children }: LayoutProps) {
       label: <Link to="/es-configs">数据源配置</Link>,
     },
     {
-      key: '/lark-configs',
+      key: '/channels',
       icon: <MessageOutlined />,
-      label: <Link to="/lark-configs">告警配置</Link>,
+      label: <Link to="/channels">通知渠道</Link>,
     },
     {
       key: '/cleanup-config',

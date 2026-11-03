@@ -4,41 +4,41 @@
 // https://opensource.org/licenses/MIT
 
 import { useEffect } from 'react';
-import { Modal, Form, Input, Switch, App } from 'antd';
+import { Modal, Form, Input, Switch, Select, App } from 'antd';
 import { useMutation } from '@tanstack/react-query';
-import { larkConfigApi, LarkConfig } from '../services/api';
+import { channelApi, Channel } from '../services/api';
 
 const { TextArea } = Input;
 
-interface LarkConfigEditDialogProps {
+interface ChannelEditDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  config?: LarkConfig | null;
+  config?: Channel | null;
   onSuccess?: () => void;
 }
 
-export default function LarkConfigEditDialog({
+export default function ChannelEditDialog({
   open,
   onOpenChange,
   config,
   onSuccess,
-}: LarkConfigEditDialogProps) {
+}: ChannelEditDialogProps) {
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const isEdit = !!config;
 
   useEffect(() => {
-    if (open) {
-      if (config) {
-        form.setFieldsValue(config);
-      } else {
-        form.resetFields();
-      }
+    if (!open) return;
+    if (config) {
+      form.setFieldsValue(config);
+    } else {
+      form.resetFields();
+      form.setFieldsValue({ type: 'lark', enabled: true, is_default: false });
     }
   }, [config, form, open]);
 
   const createMutation = useMutation({
-    mutationFn: (data: Partial<LarkConfig>) => larkConfigApi.create(data),
+    mutationFn: (data: Partial<Channel>) => channelApi.create(data),
     onSuccess: () => {
       message.success('创建成功');
       onSuccess?.();
@@ -49,8 +49,7 @@ export default function LarkConfigEditDialog({
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: Partial<LarkConfig> }) =>
-      larkConfigApi.update(id, data),
+    mutationFn: ({ id, data }: { id: number; data: Partial<Channel> }) => channelApi.update(id, data),
     onSuccess: () => {
       message.success('更新成功');
       onSuccess?.();
@@ -68,14 +67,14 @@ export default function LarkConfigEditDialog({
       } else {
         createMutation.mutate(values);
       }
-    } catch (error) {
-      // Form validation failed
+    } catch {
+      // validation failed
     }
   };
 
   return (
     <Modal
-      title={isEdit ? '编辑告警配置' : '新建告警配置'}
+      title={isEdit ? '编辑通知渠道' : '新建通知渠道'}
       open={open}
       onCancel={() => onOpenChange(false)}
       onOk={handleSubmit}
@@ -88,48 +87,40 @@ export default function LarkConfigEditDialog({
       <Form
         form={form}
         layout="vertical"
-        initialValues={{
-          enabled: true,
-          is_default: false,
-        }}
+        initialValues={{ enabled: true, is_default: false, type: 'lark' }}
         style={{ marginTop: 16 }}
       >
-        <Form.Item
-          name="name"
-          label="配置名称"
-          rules={[{ required: true, message: '请输入配置名称' }]}
-        >
-          <Input placeholder="例如：生产环境通知" />
+        <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
+          <Input placeholder="例如：生产环境 Teams" />
+        </Form.Item>
+
+        <Form.Item name="type" label="类型" rules={[{ required: true, message: '请选择类型' }]}>
+          <Select
+            options={[
+              { value: 'lark', label: '飞书 / Lark' },
+              { value: 'teams', label: 'Microsoft Teams' },
+            ]}
+          />
         </Form.Item>
 
         <Form.Item
           name="webhook_url"
           label="Webhook URL"
           rules={[{ required: true, message: '请输入 Webhook URL' }]}
-          extra="Webhook 地址"
+          extra="飞书机器人或 Teams Incoming Webhook / Workflows URL"
         >
-          <Input placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+          <Input placeholder="https://..." />
         </Form.Item>
 
         <Form.Item name="description" label="描述">
-          <TextArea rows={2} placeholder="配置描述（可选）" />
+          <TextArea rows={2} placeholder="可选" />
         </Form.Item>
 
-        <Form.Item
-          name="enabled"
-          label="启用配置"
-          valuePropName="checked"
-          extra="禁用后此配置将不会被使用"
-        >
+        <Form.Item name="enabled" label="启用" valuePropName="checked">
           <Switch />
         </Form.Item>
 
-        <Form.Item
-          name="is_default"
-          label="设为默认"
-          valuePropName="checked"
-          extra="设为默认后，其他配置的默认状态将被取消"
-        >
+        <Form.Item name="is_default" label="设为默认" valuePropName="checked">
           <Switch />
         </Form.Item>
       </Form>

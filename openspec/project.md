@@ -192,10 +192,11 @@ Closes #123
 - 支持多节点配置（分号分隔，自动轮询负载均衡）
 - 支持 SSL/TLS 证书配置
 
-#### Lark Config (Lark/飞书配置)
-- 通知渠道配置
-- 支持多个 Webhook URL
-- 智能消息格式化（根据日志类型提取关键字段）
+#### Channel (通知渠道)
+- 统一通知渠道配置（`type`: `lark` | `teams`）
+- 规则通过 `rule_channels` 绑定多个渠道
+- Lark 交互卡片 / Teams Adaptive Card 智能字段提取
+- 遗留 `lark_webhook` 单 URL 回退仍可用
 
 ### 业务流程
 
@@ -204,7 +205,7 @@ Closes #123
 2. **定时执行**：根据规则配置的间隔时间，定时执行查询
 3. **ES 查询**：构建查询条件，向 ES 发送查询请求
 4. **结果处理**：如果匹配到日志，创建告警记录
-5. **通知发送**：调用 Lark Webhook 发送告警消息
+5. **通知发送**：按规则绑定的渠道分发（Lark / Teams Webhook）
 6. **状态更新**：更新规则统计信息（执行次数、告警次数）
 
 #### 规则更新流程
@@ -251,9 +252,9 @@ Closes #123
 - **用途**：存储规则配置、告警历史、用户数据、系统配置
 - **连接池**：GORM 自动管理连接池
 
-### Lark/飞书
-- **Webhook API**：通过 HTTP POST 发送告警消息
-- **消息格式**：支持交互式卡片消息（Interactive Card）
+### Lark/飞书 & Microsoft Teams
+- **Webhook API**：HTTP POST 发送告警
+- **消息格式**：Lark Interactive Card / Teams Adaptive Card
 - **重试机制**：失败后自动重试
 
 ## Key Design Decisions

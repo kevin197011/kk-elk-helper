@@ -14,7 +14,7 @@ import AlertsPage from './pages/AlertsPage';
 import DashboardPage from './pages/DashboardPage';
 import RuleEditPage from './pages/RuleEditPage';
 import ESConfigPage from './pages/ESConfigPage';
-import LarkConfigPage from './pages/LarkConfigPage';
+import ChannelsPage from './pages/ChannelsPage';
 import CleanupConfigPage from './pages/CleanupConfigPage';
 import UsersPage from './pages/UsersPage';
 import SsoCallbackPage from './pages/SsoCallbackPage';
@@ -41,7 +41,8 @@ function App() {
                       <Route path="/rules/:id/edit" element={<RuleEditPage />} />
                       <Route path="/alerts" element={<AlertsPage />} />
                       <Route path="/es-configs" element={<ESConfigPage />} />
-                      <Route path="/lark-configs" element={<LarkConfigPage />} />
+                      <Route path="/channels" element={<ChannelsPage />} />
+                <Route path="/lark-configs" element={<Navigate to="/channels" replace />} />
                       <Route path="/cleanup-config" element={<CleanupConfigPage />} />
                       <Route
                         path="/users"

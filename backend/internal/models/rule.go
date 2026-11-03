@@ -69,12 +69,18 @@ type Rule struct {
 	Queries      QueryConditions `gorm:"type:text" json:"queries"`
 	Enabled      bool            `gorm:"default:true" json:"enabled"`
 	Interval     int             `gorm:"default:60" json:"interval"` // seconds
-	ESConfigID   *uint           `gorm:"index" json:"es_config_id,omitempty"`           // ES 数据源配置 ID
-	ESConfig     *ESConfig       `gorm:"foreignKey:ESConfigID" json:"es_config,omitempty"` // ES 数据源配置关联
-	LarkWebhook  string          `json:"lark_webhook"`                // 保留用于向后兼容，如果设置了 LarkConfigID 则优先使用配置
-	LarkConfigID *uint           `gorm:"index" json:"lark_config_id,omitempty"` // Lark 配置 ID
-	LarkConfig   *LarkConfig     `gorm:"foreignKey:LarkConfigID" json:"lark_config,omitempty"` // Lark 配置关联
-	Description  string          `json:"description,omitempty"`
+	ESConfigID  *uint     `gorm:"index" json:"es_config_id,omitempty"`                // ES data source config ID
+	ESConfig    *ESConfig `gorm:"foreignKey:ESConfigID" json:"es_config,omitempty"` // ES data source association
+	LarkWebhook string    `json:"lark_webhook"`                                     // Legacy single Lark URL fallback when no channels bound
+	Channels []Channel `gorm:"many2many:rule_channels;" json:"channels,omitempty"`
+	// ChannelIDs is accepted on write (create/update); not a DB column.
+	ChannelIDs []uint `gorm:"-" json:"channel_ids,omitempty"`
+	// Legacy write/import fields (not columns).
+	LarkConfigID     *uint `gorm:"-" json:"lark_config_id,omitempty"`
+	LegacyLarkConfig *struct {
+		Name string `json:"name"`
+	} `gorm:"-" json:"lark_config,omitempty"`
+	Description string `json:"description,omitempty"`
 
 	// Statistics
 	LastRunTime *time.Time `json:"last_run_time,omitempty"`

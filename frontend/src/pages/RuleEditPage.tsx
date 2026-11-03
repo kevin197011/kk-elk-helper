@@ -22,7 +22,7 @@ import {
   App,
 } from 'antd';
 import { PlayCircleOutlined, LoadingOutlined } from '@ant-design/icons';
-import { rulesApi, Rule, larkConfigApi, esConfigApi } from '../services/api';
+import { rulesApi, Rule, channelApi, esConfigApi } from '../services/api';
 import PageHeader from '../components/PageHeader';
 
 const { Title, Text, Paragraph } = Typography;
@@ -81,9 +81,9 @@ export default function RuleEditPage() {
     enabled: isEdit,
   });
 
-  const { data: larkConfigs } = useQuery({
-    queryKey: ['lark-configs'],
-    queryFn: () => larkConfigApi.getAll().then(res => res.data.data),
+  const { data: channels } = useQuery({
+    queryKey: ['channels'],
+    queryFn: () => channelApi.getAll().then(res => res.data.data),
   });
 
   const { data: esConfigs } = useQuery({
@@ -110,7 +110,7 @@ export default function RuleEditPage() {
         ...ruleData,
         queries: JSON.stringify(queries, null, 2),
         es_config_id: ruleData.es_config_id || undefined,
-        lark_config_id: ruleData.lark_config_id || undefined,
+        channel_ids: ruleData.channel_ids || (ruleData.channels ? ruleData.channels.map((c) => c.id) : (ruleData.lark_config_id ? [ruleData.lark_config_id] : [])),
       });
     }
   }, [ruleData, isEdit, form]);
@@ -336,19 +336,20 @@ export default function RuleEditPage() {
           </Form.Item>
 
           <Form.Item
-            name="lark_config_id"
-            label="告警配置"
-            extra="选择已配置的告警配置，或选择空直接输入 URL"
+            name="channel_ids"
+            label="通知渠道"
+            extra="可多选飞书 / Teams 渠道；未选时可填下方遗留 Webhook URL"
           >
             <Select
+              mode="multiple"
               allowClear
-              placeholder="不使用配置（直接输入 URL）"
-              options={larkConfigs?.filter(c => c.enabled).map(config => ({
+              placeholder="选择通知渠道"
+              options={channels?.filter(c => c.enabled).map(config => ({
                 value: config.id,
-                label: `${config.name}${config.is_default ? ' (默认)' : ''}`,
+                label: `${config.name} [${config.type === 'teams' ? 'Teams' : '飞书'}]${config.is_default ? ' (默认)' : ''}`,
               }))}
               onChange={(value) => {
-                if (value) {
+                if (value && value.length > 0) {
                   form.setFieldsValue({ lark_webhook: '' });
                 }
               }}
@@ -357,21 +358,22 @@ export default function RuleEditPage() {
 
           <Form.Item
             noStyle
-            shouldUpdate={(prev, cur) => prev.lark_config_id !== cur.lark_config_id}
+            shouldUpdate={(prev, cur) => prev.channel_ids !== cur.channel_ids}
           >
             {({ getFieldValue }) => {
-              const hasConfig = getFieldValue('lark_config_id');
+              const ids = getFieldValue('channel_ids') || [];
+              const hasConfig = ids.length > 0;
               return (
                 <Form.Item
                   name="lark_webhook"
-                  label={`Webhook URL ${hasConfig ? '(可选)' : ''}`}
+                  label={`遗留 Webhook URL ${hasConfig ? '(可选)' : ''}`}
                   rules={[{
                     required: !hasConfig,
-                    message: '请选择告警配置或输入 Webhook URL',
+                    message: '请选择通知渠道或输入 Webhook URL',
                   }]}
                 >
                   <Input
-                    placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                    placeholder="https://..."
                     disabled={!!hasConfig}
                   />
                 </Form.Item>

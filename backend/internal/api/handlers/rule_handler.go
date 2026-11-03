@@ -15,7 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kk/elk-helper/backend/internal/models"
 	es_config "github.com/kk/elk-helper/backend/internal/service/esconfig"
-	lark_config "github.com/kk/elk-helper/backend/internal/service/larkconfig"
+	channelsvc "github.com/kk/elk-helper/backend/internal/service/channel"
 	"github.com/kk/elk-helper/backend/internal/service/query"
 	"github.com/kk/elk-helper/backend/internal/service/rule"
 	"github.com/kk/elk-helper/backend/internal/worker/scheduler"
@@ -25,7 +25,7 @@ type RuleHandler struct {
 	service           *rule.Service
 	queryService      *query.Service
 	esConfigService   *es_config.Service
-	larkConfigService *lark_config.Service
+	channelService    *channelsvc.Service
 }
 
 func NewRuleHandler() *RuleHandler {
@@ -34,7 +34,7 @@ func NewRuleHandler() *RuleHandler {
 		service:           rule.NewService(),
 		queryService:      queryService,
 		esConfigService:   es_config.NewService(),
-		larkConfigService: lark_config.NewService(),
+		channelService:    channelsvc.NewService(),
 	}
 }
 
@@ -123,20 +123,30 @@ func (h *RuleHandler) CreateRule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if err := h.resolveRuleChannels(&rule); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	if err := h.service.Create(&rule); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	created, err := h.service.GetByID(rule.ID)
+	if err != nil {
+		c.JSON(http.StatusCreated, gin.H{"data": rule})
+		return
+	}
+
 	// Trigger immediate execution if rule is enabled
-	if rule.Enabled {
+	if created.Enabled {
 		if sched := scheduler.GetGlobalScheduler(); sched != nil {
-			sched.TriggerRule(rule.ID)
+			sched.TriggerRule(created.ID)
 		}
 	}
 
-	c.JSON(http.StatusCreated, gin.H{"data": rule})
+	c.JSON(http.StatusCreated, gin.H{"data": created})
 }
 
 // UpdateRule updates an existing rule
@@ -157,6 +167,10 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 
 	var rule models.Rule
 	if err := c.ShouldBindJSON(&rule); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.resolveRuleChannels(&rule); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -435,23 +449,27 @@ func (h *RuleHandler) ExportRules(c *gin.Context) {
 			}
 		}
 
-		// Add Lark config reference (only ID and name, no test data)
-		if rule.LarkConfigID != nil {
-			cleanRule["lark_config_id"] = *rule.LarkConfigID
-			if rule.LarkConfig != nil {
-				cleanRule["lark_config"] = map[string]interface{}{
-					"id":          rule.LarkConfig.ID,
-					"name":        rule.LarkConfig.Name,
-					"webhook_url": rule.LarkConfig.WebhookURL,
-					"enabled":     rule.LarkConfig.Enabled,
-					"description": rule.LarkConfig.Description,
-					"is_default":  rule.LarkConfig.IsDefault,
-					// Exclude: LastTestAt, TestStatus, TestError
-				}
-			}
+		channelIDs := make([]uint, 0, len(rule.Channels))
+		cleanChannels := make([]map[string]interface{}, 0, len(rule.Channels))
+		for _, ch := range rule.Channels {
+			channelIDs = append(channelIDs, ch.ID)
+			cleanChannels = append(cleanChannels, map[string]interface{}{
+				"id":          ch.ID,
+				"name":        ch.Name,
+				"type":        ch.Type,
+				"enabled":     ch.Enabled,
+				"description": ch.Description,
+				"is_default":  ch.IsDefault,
+			})
+		}
+		if len(channelIDs) > 0 {
+			cleanRule["channel_ids"] = channelIDs
+			cleanRule["channels"] = cleanChannels
+			// Legacy export fields for older importers
+			cleanRule["lark_config_id"] = channelIDs[0]
+			cleanRule["lark_config"] = cleanChannels[0]
 		}
 
-		// Keep lark_webhook for backward compatibility
 		if rule.LarkWebhook != "" {
 			cleanRule["lark_webhook"] = rule.LarkWebhook
 		}
@@ -589,24 +607,10 @@ func (h *RuleHandler) ImportRules(c *gin.Context) {
 			}
 		}
 
-		// Resolve Lark config by name if lark_config is provided, otherwise use lark_config_id
-		if rule.LarkConfig != nil && rule.LarkConfig.Name != "" {
-			// Try to find Lark config by name
-			larkConfig, err := h.larkConfigService.GetByName(rule.LarkConfig.Name)
-			if err != nil {
-				errors = append(errors, fmt.Sprintf("Rule '%s': Lark config '%s' not found", rule.Name, rule.LarkConfig.Name))
-				continue
-			}
-			// Reset LarkConfigID to the found config's ID
-			rule.LarkConfigID = &larkConfig.ID
-			rule.LarkConfig = nil // Clear to avoid foreign key issues
-		} else if rule.LarkConfigID != nil {
-			// Verify Lark config ID exists
-			_, err := h.larkConfigService.GetByID(*rule.LarkConfigID)
-			if err != nil {
-				errors = append(errors, fmt.Sprintf("Rule '%s': Lark config ID %d not found", rule.Name, *rule.LarkConfigID))
-				continue
-			}
+		// Resolve channel bindings (channel_ids, legacy lark_config name/id)
+		if err := h.resolveRuleChannels(&rule); err != nil {
+			errors = append(errors, fmt.Sprintf("Rule '%s': %v", rule.Name, err))
+			continue
 		}
 
 		// Check if rule with same name already exists (deduplication by name)
@@ -619,7 +623,7 @@ func (h *RuleHandler) ImportRules(c *gin.Context) {
 				existingRule.Enabled != rule.Enabled ||
 				!compareQueryConditions(existingRule.Queries, rule.Queries) ||
 				!compareOptionalUint(existingRule.ESConfigID, rule.ESConfigID) ||
-				!compareOptionalUint(existingRule.LarkConfigID, rule.LarkConfigID) ||
+				!compareUintSlices(channelIDsOf(existingRule), rule.ChannelIDs) ||
 				existingRule.LarkWebhook != rule.LarkWebhook
 
 			if hasChanges {
@@ -707,4 +711,69 @@ func compareQueryConditions(a, b models.QueryConditions) bool {
 		}
 	}
 	return true
+}
+
+
+func channelIDsOf(rule *models.Rule) []uint {
+	ids := make([]uint, 0, len(rule.Channels))
+	for _, ch := range rule.Channels {
+		ids = append(ids, ch.ID)
+	}
+	return ids
+}
+
+func compareUintSlices(a, b []uint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := map[uint]int{}
+	for _, v := range a {
+		seen[v]++
+	}
+	for _, v := range b {
+		if seen[v] == 0 {
+			return false
+		}
+		seen[v]--
+	}
+	return true
+}
+
+func (h *RuleHandler) resolveRuleChannels(rule *models.Rule) error {
+	hadExplicit := rule.ChannelIDs != nil || rule.LegacyLarkConfig != nil || rule.LarkConfigID != nil
+	if !hadExplicit {
+		return nil
+	}
+
+	ids := append([]uint(nil), rule.ChannelIDs...)
+	if rule.LegacyLarkConfig != nil && rule.LegacyLarkConfig.Name != "" {
+		ch, err := h.channelService.GetByName(rule.LegacyLarkConfig.Name)
+		if err != nil {
+			return fmt.Errorf("channel '%s' not found", rule.LegacyLarkConfig.Name)
+		}
+		ids = append(ids, ch.ID)
+	} else if rule.LarkConfigID != nil {
+		if _, err := h.channelService.GetByID(*rule.LarkConfigID); err != nil {
+			return fmt.Errorf("channel ID %d not found", *rule.LarkConfigID)
+		}
+		ids = append(ids, *rule.LarkConfigID)
+	}
+	seen := map[uint]struct{}{}
+	out := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	for _, id := range out {
+		if _, err := h.channelService.GetByID(id); err != nil {
+			return fmt.Errorf("channel ID %d not found", id)
+		}
+	}
+	rule.ChannelIDs = out
+	rule.LegacyLarkConfig = nil
+	rule.LarkConfigID = nil
+	return nil
 }

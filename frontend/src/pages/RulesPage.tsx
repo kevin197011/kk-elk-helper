@@ -240,15 +240,22 @@ export default function RulesPage() {
       ) : <Text type="secondary">-</Text>,
     },
     {
-      title: 'Lark配置',
-      render: (_, record) => record.lark_config ? (
-        <Space>
-          <Tag>{record.lark_config.name}</Tag>
-          {record.lark_config.is_default && <Text type="secondary" style={{ fontSize: 12 }}>(默认)</Text>}
-        </Space>
-      ) : record.lark_webhook ? (
-        <Tag>自定义Webhook</Tag>
-      ) : <Text type="secondary">-</Text>,
+      title: '通知渠道',
+      render: (_, record) =>
+        record.channels && record.channels.length > 0 ? (
+          <Space wrap size={[4, 4]}>
+            {record.channels.map((ch) => (
+              <Tag key={ch.id}>
+                {ch.name}
+                {ch.type === 'teams' ? ' ·Teams' : ''}
+              </Tag>
+            ))}
+          </Space>
+        ) : record.lark_webhook ? (
+          <Tag>自定义Webhook</Tag>
+        ) : (
+          <Text type="secondary">-</Text>
+        ),
     },
     {
       title: '查询间隔',

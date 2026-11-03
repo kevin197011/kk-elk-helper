@@ -31,7 +31,7 @@ func (s *Service) GetAll() ([]models.Rule, error) {
 	db, cancel := database.WithTimeout(context.Background())
 	defer cancel()
 
-	if err := db.Preload("LarkConfig").Preload("ESConfig").Find(&rules).Error; err != nil {
+	if err := db.Preload("Channels").Preload("ESConfig").Find(&rules).Error; err != nil {
 		return nil, fmt.Errorf("failed to get rules: %w", err)
 	}
 
@@ -65,7 +65,7 @@ func (s *Service) GetAllPaged(page, pageSize int) ([]models.Rule, int64, error) 
 		return nil, 0, fmt.Errorf("failed to count rules: %w", err)
 	}
 
-	if err := db.Preload("LarkConfig").Preload("ESConfig").
+	if err := db.Preload("Channels").Preload("ESConfig").
 		Order("id DESC").
 		Offset(offset).
 		Limit(pageSize).
@@ -86,7 +86,7 @@ func (s *Service) GetByID(id uint) (*models.Rule, error) {
 	db, cancel := database.WithTimeout(context.Background())
 	defer cancel()
 
-	if err := db.Preload("LarkConfig").Preload("ESConfig").First(&rule, id).Error; err != nil {
+	if err := db.Preload("Channels").Preload("ESConfig").First(&rule, id).Error; err != nil {
 		return nil, fmt.Errorf("rule not found: %w", err)
 	}
 	if err := decryptRuleSecretInPlace(&rule); err != nil {
@@ -101,7 +101,7 @@ func (s *Service) GetByName(name string) (*models.Rule, error) {
 	db, cancel := database.WithTimeout(context.Background())
 	defer cancel()
 
-	if err := db.Preload("LarkConfig").Preload("ESConfig").Where("name = ?", name).First(&rule).Error; err != nil {
+	if err := db.Preload("Channels").Preload("ESConfig").Where("name = ?", name).First(&rule).Error; err != nil {
 		return nil, fmt.Errorf("rule not found: %w", err)
 	}
 	if err := decryptRuleSecretInPlace(&rule); err != nil {
@@ -115,6 +115,10 @@ func (s *Service) Create(rule *models.Rule) error {
 	db, cancel := database.WithTimeout(context.Background())
 	defer cancel()
 
+	channelIDs := append([]uint(nil), rule.ChannelIDs...)
+	rule.Channels = nil
+	rule.ChannelIDs = nil
+
 	if rule.LarkWebhook != "" {
 		enc, err := security.MaybeEncrypt(rule.LarkWebhook, appconfig.AppConfig.Security.EncryptionKey)
 		if err != nil {
@@ -125,6 +129,10 @@ func (s *Service) Create(rule *models.Rule) error {
 
 	if err := db.Create(rule).Error; err != nil {
 		return fmt.Errorf("failed to create rule: %w", err)
+	}
+
+	if err := replaceRuleChannels(db, rule.ID, channelIDs); err != nil {
+		return err
 	}
 
 	if rule.LarkWebhook != "" {
@@ -141,6 +149,11 @@ func (s *Service) Update(id uint, rule *models.Rule) error {
 	db, cancel := database.WithTimeout(context.Background())
 	defer cancel()
 
+	channelIDs := rule.ChannelIDs
+	hasChannelIDs := rule.ChannelIDs != nil
+	rule.Channels = nil
+	rule.ChannelIDs = nil
+
 	if rule.LarkWebhook != "" {
 		enc, err := security.MaybeEncrypt(rule.LarkWebhook, appconfig.AppConfig.Security.EncryptionKey)
 		if err != nil {
@@ -151,6 +164,11 @@ func (s *Service) Update(id uint, rule *models.Rule) error {
 
 	if err := db.Model(&models.Rule{}).Where("id = ?", id).Updates(rule).Error; err != nil {
 		return fmt.Errorf("failed to update rule: %w", err)
+	}
+	if hasChannelIDs {
+		if err := replaceRuleChannels(db, id, channelIDs); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -193,7 +211,7 @@ func (s *Service) GetEnabled() ([]models.Rule, error) {
 	db, cancel := database.WithTimeout(context.Background())
 	defer cancel()
 
-	if err := db.Preload("LarkConfig").Preload("ESConfig").Where("enabled = ?", true).Find(&rules).Error; err != nil {
+	if err := db.Preload("Channels").Preload("ESConfig").Where("enabled = ?", true).Find(&rules).Error; err != nil {
 		return nil, fmt.Errorf("failed to get enabled rules: %w", err)
 	}
 	if err := decryptRuleSecrets(rules); err != nil {
@@ -282,6 +300,11 @@ func (s *Service) Clone(id uint, newName string) (*models.Rule, error) {
 	}
 
 	// Create a new rule with copied data
+	channelIDs := make([]uint, 0, len(original.Channels))
+	for _, ch := range original.Channels {
+		channelIDs = append(channelIDs, ch.ID)
+	}
+
 	clonedRule := models.Rule{
 		Name:         newName,
 		IndexPattern: original.IndexPattern,
@@ -290,7 +313,7 @@ func (s *Service) Clone(id uint, newName string) (*models.Rule, error) {
 		Interval:     original.Interval,
 		ESConfigID:   original.ESConfigID,
 		LarkWebhook:  original.LarkWebhook,
-		LarkConfigID: original.LarkConfigID,
+		ChannelIDs:   channelIDs,
 		Description:  original.Description,
 		// Statistics fields are not copied - they start fresh
 		LastRunTime: nil,
@@ -298,23 +321,10 @@ func (s *Service) Clone(id uint, newName string) (*models.Rule, error) {
 		AlertCount:  0,
 	}
 
-	// Create the cloned rule
-	db, cancel := database.WithTimeout(context.Background())
-	defer cancel()
-
-	if clonedRule.LarkWebhook != "" {
-		enc, err := security.MaybeEncrypt(clonedRule.LarkWebhook, appconfig.AppConfig.Security.EncryptionKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to encrypt rule webhook: %w", err)
-		}
-		clonedRule.LarkWebhook = enc
-	}
-
-	if err := db.Create(&clonedRule).Error; err != nil {
+	if err := s.Create(&clonedRule); err != nil {
 		return nil, fmt.Errorf("failed to create cloned rule: %w", err)
 	}
 
-	// Reload with associations
 	return s.GetByID(clonedRule.ID)
 }
 
@@ -341,13 +351,15 @@ func decryptRuleSecretInPlace(rule *models.Rule) error {
 		rule.LarkWebhook = plain
 	}
 
-	// LarkConfig webhook (when rules use config rather than direct webhook)
-	if rule.LarkConfig != nil && rule.LarkConfig.WebhookURL != "" {
-		plain, err := security.MaybeDecrypt(rule.LarkConfig.WebhookURL, appconfig.AppConfig.Security.EncryptionKey)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt lark config webhook: %w", err)
+	for i := range rule.Channels {
+		if rule.Channels[i].WebhookURL == "" {
+			continue
 		}
-		rule.LarkConfig.WebhookURL = plain
+		plain, err := security.MaybeDecrypt(rule.Channels[i].WebhookURL, appconfig.AppConfig.Security.EncryptionKey)
+		if err != nil {
+			return fmt.Errorf("failed to decrypt channel webhook: %w", err)
+		}
+		rule.Channels[i].WebhookURL = plain
 	}
 
 	// ESConfig password (used by executor/query service)
@@ -359,5 +371,25 @@ func decryptRuleSecretInPlace(rule *models.Rule) error {
 		rule.ESConfig.Password = plain
 	}
 
+	return nil
+}
+
+func replaceRuleChannels(db *gorm.DB, ruleID uint, channelIDs []uint) error {
+	var rule models.Rule
+	if err := db.First(&rule, ruleID).Error; err != nil {
+		return fmt.Errorf("rule not found for channel bind: %w", err)
+	}
+	var channels []models.Channel
+	if len(channelIDs) > 0 {
+		if err := db.Where("id IN ?", channelIDs).Find(&channels).Error; err != nil {
+			return fmt.Errorf("failed to load channels: %w", err)
+		}
+		if len(channels) != len(channelIDs) {
+			return fmt.Errorf("one or more channel_ids not found")
+		}
+	}
+	if err := db.Model(&rule).Association("Channels").Replace(channels); err != nil {
+		return fmt.Errorf("failed to replace rule channels: %w", err)
+	}
 	return nil
 }

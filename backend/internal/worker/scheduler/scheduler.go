@@ -20,6 +20,7 @@ import (
 	"github.com/kk/elk-helper/backend/internal/service/rule"
 	system_config "github.com/kk/elk-helper/backend/internal/service/systemconfig"
 	"github.com/kk/elk-helper/backend/internal/worker/executor"
+	"github.com/kk/elk-helper/backend/internal/worker/notifier"
 )
 
 // Scheduler manages rule execution schedule
@@ -308,44 +309,20 @@ func (s *Scheduler) executeRuleWithReload(ctx context.Context, ruleID uint) {
 	}
 
 	slog.Info("Rule reloaded", "rule_id", ruleID, "rule_name", rule.Name,
-		"lark_config_id", rule.LarkConfigID,
-		"lark_config_loaded", rule.LarkConfig != nil,
+		"channel_count", len(rule.Channels),
 		"es_config_id", rule.ESConfigID,
 		"es_config_loaded", rule.ESConfig != nil)
 
-	// Validate rule configuration before executing
-	if rule.LarkConfigID != nil && (rule.LarkConfig == nil || !rule.LarkConfig.Enabled) {
-		slog.Warn("Rule has LarkConfigID but config is not loaded or disabled",
-			"rule_id", ruleID,
-			"rule_name", rule.Name,
-			"lark_config_id", *rule.LarkConfigID,
-			"lark_config_loaded", rule.LarkConfig != nil,
-			"lark_config_enabled", rule.LarkConfig != nil && rule.LarkConfig.Enabled)
-	}
-
-	webhookURL := rule.LarkWebhook
-	if rule.LarkConfigID != nil && rule.LarkConfig != nil && rule.LarkConfig.Enabled {
-		webhookURL = rule.LarkConfig.WebhookURL
-	}
-
-	larkConfigWebhookURL := ""
-	if rule.LarkConfig != nil {
-		larkConfigWebhookURL = rule.LarkConfig.WebhookURL
-	}
-
-	if webhookURL == "" {
-		slog.Error("Rule has no webhook URL configured, skipping execution",
+	if !notifier.HasNotificationTarget(rule) {
+		slog.Error("Rule has no notification channel or legacy lark_webhook, skipping execution",
 			"rule_id", ruleID,
 			"rule_name", rule.Name,
 			"lark_webhook", rule.LarkWebhook,
-			"lark_config_id", rule.LarkConfigID,
-			"lark_config_loaded", rule.LarkConfig != nil,
-			"lark_config_enabled", rule.LarkConfig != nil && rule.LarkConfig.Enabled,
-			"lark_config_webhook_url", larkConfigWebhookURL)
+			"channel_count", len(rule.Channels))
 		return
 	}
 
-	slog.Info("Rule configuration validated, force executing on startup", "rule_id", ruleID, "rule_name", rule.Name, "webhook_url", webhookURL)
+	slog.Info("Rule configuration validated, force executing on startup", "rule_id", ruleID, "rule_name", rule.Name, "channel_count", len(rule.Channels))
 	s.executeRuleForce(ctx, rule)
 }
 
@@ -390,8 +367,7 @@ func (s *Scheduler) executeRuleWithOptions(ctx context.Context, ruleModel *model
 			"rule_name", ruleModel.Name,
 			"error", err,
 			"force_execute", forceExecute,
-			"lark_config_id", ruleModel.LarkConfigID,
-			"lark_config_loaded", ruleModel.LarkConfig != nil,
+			"channel_count", len(ruleModel.Channels),
 			"es_config_id", ruleModel.ESConfigID,
 			"es_config_loaded", ruleModel.ESConfig != nil)
 	default:

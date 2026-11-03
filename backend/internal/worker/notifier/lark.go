@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math/rand"
 	"net/http"
 	"strings"
 	"time"
@@ -106,17 +105,6 @@ func (lc *LarkClient) SendAlert(ruleName, indexName string, logs []map[string]in
 
 	slog.Error("Failed to send to Lark after all attempts", "rule_name", ruleName, "attempts", retryTimes)
 	return fmt.Errorf("failed to send to Lark after %d attempts", retryTimes)
-}
-
-func backoffWithJitter(attempt int) time.Duration {
-	// Exponential backoff with upper bound and small jitter.
-	// attempt starts from 1.
-	base := time.Duration(1<<uint(attempt-1)) * time.Second // 1s,2s,4s,...
-	if base > 8*time.Second {
-		base = 8 * time.Second
-	}
-	jitter := time.Duration(rand.Intn(250)) * time.Millisecond
-	return base + jitter
 }
 
 func (lc *LarkClient) buildMessage(ruleName, indexName string, logs []map[string]interface{}, logCount int, fromTime, toTime time.Time) map[string]interface{} {

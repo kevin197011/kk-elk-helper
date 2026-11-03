@@ -78,9 +78,11 @@ export interface Rule {
   interval: number;
   es_config_id?: number; // ES 数据源配置 ID
   es_config?: ESConfig; // ES 数据源配置关联
-  lark_webhook: string; // 保留用于向后兼容
-  lark_config_id?: number; // Lark 配置 ID
-  lark_config?: LarkConfig; // Lark 配置关联
+  lark_webhook?: string; // legacy single Lark URL fallback
+  channel_ids?: number[];
+  channels?: Channel[];
+  lark_config_id?: number; // legacy
+  lark_config?: Channel; // legacy
   description?: string;
   last_run_time?: string;
   run_count: number;
@@ -240,13 +242,15 @@ export const esConfigApi = {
   setDefault: (id: number) => api.post<{ success: boolean }>(`/es-configs/${id}/set-default`),
 };
 
-export interface LarkConfig {
+export interface Channel {
   id: number;
   name: string;
+  type: 'lark' | 'teams';
   webhook_url: string;
   is_default: boolean;
   description?: string;
   enabled: boolean;
+  usage_count?: number;
   last_test_at?: string;
   test_status: 'unknown' | 'success' | 'failed';
   test_error?: string;
@@ -254,16 +258,21 @@ export interface LarkConfig {
   updated_at: string;
 }
 
-// Lark Config API
-export const larkConfigApi = {
-  getAll: () => api.get<{ data: LarkConfig[] }>('/lark-configs'),
-  getById: (id: number) => api.get<{ data: LarkConfig }>(`/lark-configs/${id}`),
-  create: (config: Partial<LarkConfig>) => api.post<{ data: LarkConfig }>('/lark-configs', config),
-  update: (id: number, config: Partial<LarkConfig>) => api.put<{ data: LarkConfig }>(`/lark-configs/${id}`, config),
-  delete: (id: number) => api.delete(`/lark-configs/${id}`),
-  test: (id: number) => api.post<{ success: boolean; error?: string; message?: string }>(`/lark-configs/${id}/test`),
-  setDefault: (id: number) => api.post<{ success: boolean }>(`/lark-configs/${id}/set-default`),
+/** @deprecated use Channel */
+export type LarkConfig = Channel;
+
+export const channelApi = {
+  getAll: () => api.get<{ data: Channel[] }>('/channels'),
+  getById: (id: number) => api.get<{ data: Channel }>(`/channels/${id}`),
+  create: (config: Partial<Channel>) => api.post<{ data: Channel }>('/channels', config),
+  update: (id: number, config: Partial<Channel>) => api.put<{ data: Channel }>(`/channels/${id}`, config),
+  delete: (id: number) => api.delete(`/channels/${id}`),
+  test: (id: number) => api.post<{ success: boolean; error?: string; message?: string }>(`/channels/${id}/test`),
+  setDefault: (id: number) => api.post<{ success: boolean }>(`/channels/${id}/set-default`),
 };
+
+/** @deprecated use channelApi */
+export const larkConfigApi = channelApi;
 
 // User interface
 export interface User {
