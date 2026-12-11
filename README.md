@@ -1,6 +1,6 @@
 # KKELK
 
-> 由 kk-aiops `kkelk` 同步生成（d3478224，含未提交改动）。改代码请回 kk-aiops，再运行 `python3 scripts/sync_kkelk.py`。
+> 由 kk-aiops `kkelk` 同步生成（7e53ea80）。改代码请回 kk-aiops，再运行 `python3 scripts/sync_kkelk.py`。
 
 ES 日志规则告警控制台：登记 Elasticsearch 数据源，按规则周期查询，命中后推飞书/Lark Webhook 并落历史。
 
