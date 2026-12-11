@@ -1,4 +1,4 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
@@ -7,267 +7,154 @@ package config
 
 import (
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
-
-	"github.com/joho/godotenv"
 )
 
-// Config represents application configuration
 type Config struct {
-	Server   ServerConfig
-	Database DatabaseConfig
-	ES       ElasticsearchConfig
-	Worker   WorkerConfig
-	Auth     AuthConfig
-	Security SecurityConfig
+	ListenAddr        string
+	BaseURL           string
+	DatabaseURL       string
+	SessionSecret     string
+	EncryptionKey     []byte
+	BootstrapUsername string
+	BootstrapPassword string
+	BootstrapEmail    string
+	ES                ESConfig
+	Worker            WorkerConfig
 }
 
-// ServerConfig represents server configuration
-type ServerConfig struct {
-	Port        string
-	Host        string
-	Mode        string // debug, release
-	CORSOrigins []string
+type ESConfig struct {
+	URL           string
+	Username      string
+	Password      string
+	UseSSL        bool
+	SkipVerify    bool
+	CACertificate string
+	QueryTimeout  int
 }
 
-// DatabaseConfig represents database configuration
-type DatabaseConfig struct {
-	Host     string
-	Port     string
-	User     string
-	Password string
-	DBName   string
-	SSLMode  string
-	// QueryTimeoutSeconds controls per-operation DB timeout (best-effort guardrail).
-	QueryTimeoutSeconds int
-}
-
-// ElasticsearchConfig represents Elasticsearch connection configuration
-type ElasticsearchConfig struct {
-	URL                 string
-	Username            string
-	Password            string
-	UseSSL              bool
-	SkipVerify          bool
-	CACertificate       string
-	QueryTimeoutSeconds int
-}
-
-// WorkerConfig represents worker configuration
 type WorkerConfig struct {
 	Enabled        bool
-	CheckInterval  int // seconds - how often to check for rule changes
+	CheckInterval  int
 	RetryTimes     int
 	BatchSize      int
-	MaxConcurrency int // max concurrent rule executions
-	// AlertSendTimeoutSeconds controls the max duration for sending a single alert notification.
-	AlertSendTimeoutSeconds int
+	MaxConcurrency int
+	AlertTimeout   int
 }
 
-// AuthConfig represents authentication configuration
-type AuthConfig struct {
-	JWTSecret               string
-	LoginRateLimitPerMinute int
-	LoginRateLimitBurst     int
-	// SSOFrontendBaseURL is where OIDC callbacks redirect with ?token= (no trailing slash).
-	SSOFrontendBaseURL string
-}
-
-// SecurityConfig represents security related settings.
-type SecurityConfig struct {
-	EncryptionKeyBase64 string
-	EncryptionKey       []byte
-}
-
-var AppConfig *Config
-
-// Load loads configuration from environment variables
-func Load() error {
-	_ = godotenv.Load()
-
-	mode := getEnv("GIN_MODE", "release")
-	jwtSecret := os.Getenv("JWT_SECRET")
-	if jwtSecret == "" && mode == "debug" {
-		// 开发模式下提供默认值，避免本地启动卡住；生产环境会在 Validate 中强校验并拒绝默认值
-		jwtSecret = "elk-helper-dev-secret-not-for-production"
+func Load() (*Config, error) {
+	dbURL := env("DATABASE_URL", "")
+	if dbURL == "" {
+		dbURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+			env("DB_USER", "postgres"),
+			env("DB_PASSWORD", "postgres"),
+			env("DB_HOST", "kkelk-postgres"),
+			env("DB_PORT", "5432"),
+			env("DB_NAME", "elk_helper"),
+			env("DB_SSLMODE", "disable"),
+		)
 	}
-
-	AppConfig = &Config{
-		Server: ServerConfig{
-			Port:        getEnv("SERVER_PORT", "8080"),
-			Host:        getEnv("SERVER_HOST", "0.0.0.0"),
-			Mode:        mode,
-			CORSOrigins: getEnvSlice("CORS_ORIGINS", []string{"http://localhost:3000", "http://localhost:5173", "http://localhost"}),
-		},
-		Database: DatabaseConfig{
-			Host:                getEnv("DB_HOST", "localhost"),
-			Port:                getEnv("DB_PORT", "5432"),
-			User:                getEnv("DB_USER", "postgres"),
-			Password:            getEnv("DB_PASSWORD", "postgres"),
-			DBName:              getEnv("DB_NAME", "elk_helper"),
-			SSLMode:             getEnv("DB_SSLMODE", "disable"),
-			QueryTimeoutSeconds: parseIntWithDefault(getEnv("DB_QUERY_TIMEOUT_SECONDS", "5"), 5),
-		},
-		ES: ElasticsearchConfig{
-			URL:                 getEnv("ES_URL", "http://localhost:9200"),
-			Username:            getEnv("ES_USERNAME", ""),
-			Password:            getEnv("ES_PASSWORD", ""),
-			UseSSL:              parseBoolWithDefault(getEnv("ES_USE_SSL", ""), strings.HasPrefix(getEnv("ES_URL", "http://localhost:9200"), "https://")),
-			SkipVerify:          parseBoolWithDefault(getEnv("ES_SKIP_VERIFY", ""), false),
-			CACertificate:       getEnv("ES_CA_CERTIFICATE", ""),
-			QueryTimeoutSeconds: parseIntWithDefault(getEnv("ES_QUERY_TIMEOUT_SECONDS", "30"), 30),
+	secret := env("SESSION_SECRET", env("JWT_SECRET", ""))
+	if len(secret) < 16 {
+		return nil, fmt.Errorf("SESSION_SECRET (or JWT_SECRET) must be at least 16 characters")
+	}
+	enc, err := parseKey(env("APP_ENCRYPTION_KEY", ""))
+	if err != nil {
+		return nil, err
+	}
+	esURL := env("ES_URL", "http://localhost:9200")
+	cfg := &Config{
+		ListenAddr:        env("LISTEN_ADDR", ":8080"),
+		BaseURL:           strings.TrimRight(env("KKELK_BASE_URL", env("BASE_URL", "http://localhost:8096")), "/"),
+		DatabaseURL:       dbURL,
+		SessionSecret:     secret,
+		EncryptionKey:     enc,
+		BootstrapUsername: env("ADMIN_USERNAME", "admin"),
+		BootstrapPassword: env("ADMIN_PASSWORD", "admin123"),
+		BootstrapEmail:    env("ADMIN_EMAIL", "admin@devops.io"),
+		ES: ESConfig{
+			URL:           esURL,
+			Username:      env("ES_USERNAME", ""),
+			Password:      env("ES_PASSWORD", ""),
+			UseSSL:        envBool("ES_USE_SSL", strings.HasPrefix(esURL, "https://")),
+			SkipVerify:    envBool("ES_SKIP_VERIFY", false),
+			CACertificate: env("ES_CA_CERTIFICATE", ""),
+			QueryTimeout:  envInt("ES_QUERY_TIMEOUT_SECONDS", 30),
 		},
 		Worker: WorkerConfig{
-			Enabled:                 getEnv("WORKER_ENABLED", "true") == "true",
-			CheckInterval:           parseIntWithDefault(getEnv("WORKER_CHECK_INTERVAL", "30"), 30),
-			RetryTimes:              parseIntWithDefault(getEnv("WORKER_RETRY_TIMES", "3"), 3),
-			BatchSize:               parseIntWithDefault(getEnv("WORKER_BATCH_SIZE", "200"), 200),
-			MaxConcurrency:          parseIntWithDefault(getEnv("WORKER_MAX_CONCURRENCY", "10"), 10),
-			AlertSendTimeoutSeconds: parseIntWithDefault(getEnv("ALERT_SEND_TIMEOUT_SECONDS", "20"), 20),
-		},
-		Auth: AuthConfig{
-			JWTSecret:               jwtSecret,
-			LoginRateLimitPerMinute: parseIntWithDefault(getEnv("LOGIN_RATE_LIMIT_PER_MINUTE", "60"), 60),
-			LoginRateLimitBurst:     parseIntWithDefault(getEnv("LOGIN_RATE_LIMIT_BURST", "20"), 20),
-			SSOFrontendBaseURL:      resolveSSOFrontendBaseURL(),
-		},
-		Security: SecurityConfig{
-			EncryptionKeyBase64: getEnv("APP_ENCRYPTION_KEY", ""),
+			Enabled:        env("WORKER_ENABLED", "true") == "true",
+			CheckInterval:  envInt("WORKER_CHECK_INTERVAL", 30),
+			RetryTimes:     envInt("WORKER_RETRY_TIMES", 3),
+			BatchSize:      envInt("WORKER_BATCH_SIZE", 200),
+			MaxConcurrency: envInt("WORKER_MAX_CONCURRENCY", 10),
+			AlertTimeout:   envInt("ALERT_SEND_TIMEOUT_SECONDS", 20),
 		},
 	}
-
-	if AppConfig.Security.EncryptionKeyBase64 != "" {
-		keyBytes, err := base64.RawStdEncoding.DecodeString(AppConfig.Security.EncryptionKeyBase64)
-		if err != nil {
-			// fallback to standard base64
-			keyBytes, err = base64.StdEncoding.DecodeString(AppConfig.Security.EncryptionKeyBase64)
-		}
-		if err != nil {
-			return fmt.Errorf("invalid APP_ENCRYPTION_KEY (base64 decode failed): %w", err)
-		}
-		AppConfig.Security.EncryptionKey = keyBytes
-	}
-
-	return nil
+	Current = cfg
+	return cfg, nil
 }
 
-func parseIntWithDefault(s string, defaultValue int) int {
-	var result int
-	fmt.Sscanf(s, "%d", &result)
-	if result <= 0 {
-		return defaultValue
+// Current is the process config after Load.
+var Current *Config
+
+func EncKey() []byte {
+	if Current == nil {
+		return nil
 	}
-	return result
+	return Current.EncryptionKey
 }
 
-func parseBoolWithDefault(s string, defaultValue bool) bool {
-	if s == "" {
-		return defaultValue
+func parseKey(raw string) ([]byte, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(s)) {
+	b, err := base64.RawStdEncoding.DecodeString(raw)
+	if err != nil {
+		b, err = base64.StdEncoding.DecodeString(raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("APP_ENCRYPTION_KEY: %w", err)
+	}
+	if len(b) != 32 {
+		return nil, fmt.Errorf("APP_ENCRYPTION_KEY must decode to 32 bytes (got %d)", len(b))
+	}
+	return b, nil
+}
+
+func env(k, def string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(k string, def int) int {
+	v := strings.TrimSpace(os.Getenv(k))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
+
+func envBool(k string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(k)))
+	if v == "" {
+		return def
+	}
+	switch v {
 	case "1", "true", "yes", "y", "on":
 		return true
 	case "0", "false", "no", "n", "off":
 		return false
 	default:
-		return defaultValue
+		return def
 	}
-}
-
-func getEnv(key, defaultValue string) string {
-	value := os.Getenv(key)
-	if value == "" {
-		return defaultValue
-	}
-	return value
-}
-
-func resolveSSOFrontendBaseURL() string {
-	if v := strings.TrimSpace(os.Getenv("SSO_FRONTEND_BASE_URL")); v != "" {
-		return strings.TrimSuffix(v, "/")
-	}
-	origins := getEnvSlice("CORS_ORIGINS", []string{"http://localhost:3000", "http://localhost:5173"})
-	if len(origins) > 0 {
-		return strings.TrimSuffix(origins[0], "/")
-	}
-	return "http://localhost:3000"
-}
-
-func getEnvSlice(key string, defaultValue []string) []string {
-	value := os.Getenv(key)
-	if value == "" {
-		return defaultValue
-	}
-	// Split by comma
-	result := []string{}
-	for _, v := range splitByComma(value) {
-		item := strings.TrimSpace(v)
-		if item != "" {
-			result = append(result, item)
-		}
-	}
-	if len(result) == 0 {
-		return defaultValue
-	}
-	return result
-}
-
-func splitByComma(s string) []string {
-	parts := []string{}
-	start := 0
-	for i, char := range s {
-		if char == ',' {
-			if i > start {
-				parts = append(parts, s[start:i])
-			}
-			start = i + 1
-		}
-	}
-	if start < len(s) {
-		parts = append(parts, s[start:])
-	}
-	return parts
-}
-
-// Validate validates the configuration
-func (c *Config) Validate() error {
-	if c.ES.URL == "" {
-		return fmt.Errorf("ES_URL is required")
-	}
-
-	if err := validateJWTSecret(c.Server.Mode, c.Auth.JWTSecret); err != nil {
-		return err
-	}
-
-	if c.Security.EncryptionKeyBase64 != "" && len(c.Security.EncryptionKey) != 32 {
-		return fmt.Errorf("APP_ENCRYPTION_KEY must decode to 32 bytes (got %d)", len(c.Security.EncryptionKey))
-	}
-
-	return nil
-}
-
-func validateJWTSecret(mode, secret string) error {
-	if secret == "" {
-		if mode == "debug" {
-			// debug 模式允许为空（Load 中会兜底默认值），这里保持兼容
-			return nil
-		}
-		return errors.New("JWT_SECRET is required")
-	}
-
-	// release 模式强校验：最小长度 + 禁止默认值
-	if mode == "release" {
-		if len(secret) < 32 {
-			return fmt.Errorf("JWT_SECRET is too short (minimum 32 characters required)")
-		}
-
-		if secret == "elk-helper-secret-key-change-in-production" || secret == "elk-helper-dev-secret-not-for-production" {
-			return fmt.Errorf("JWT_SECRET must be changed for production deployments")
-		}
-	}
-
-	return nil
 }

@@ -1,52 +1,43 @@
-# Copyright (c) 2025 kk
-#
-# This software is released under the MIT License.
-# https://opensource.org/licenses/MIT
+# Build context: repo root (kkcore vendored in third_party/)
+# Image: kevin197011/kkelk
+FROM node:26-alpine AS frontend
+WORKDIR /fe
+COPY frontend/package.json ./
+RUN npm install
+COPY frontend/ .
+COPY third_party/kkcore/web /third_party/kkcore/web
+RUN npx vite build --outDir /out --emptyOutDir
 
-# Build stage
-FROM golang:1.25-alpine AS builder
-
-WORKDIR /app
-
-# Install build dependencies
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+ENV GOTOOLCHAIN=auto
+# Skip proxy.golang.org. Fetch modules from their origin (go.googlesource.com / GitHub).
+ENV GOPROXY=direct
 RUN apk add --no-cache git
+COPY third_party/kkcore/go /third_party/kkcore/go
+COPY backend/go.mod backend/go.sum* ./
+RUN go mod download
+COPY backend/ .
+COPY --from=frontend /out/ ./cmd/kkelk/static/
+RUN CGO_ENABLED=0 go build -buildvcs=false -o /kkelk ./cmd/kkelk
 
-# Copy go mod files first for better caching
-COPY go.mod go.sum ./
+COPY third_party/writeversion /tmp/writeversion-src
+RUN cd /tmp/writeversion-src && CGO_ENABLED=0 go build -o /writeversion .
 
-# Download dependencies with caching
-RUN --mount=type=cache,target=/root/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    go mod download
-
-# Copy source code
-COPY . .
-
-# Build the application with caching
-RUN --mount=type=cache,target=/root/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
-    -ldflags="-w -s" \
-    -trimpath \
-    -o elk-helper ./cmd/server
-
-# Runtime stage
-FROM alpine:latest
-
-RUN apk --no-cache add ca-certificates tzdata wget
-
-# Set timezone to Hong Kong
-ENV TZ=Asia/Hong_Kong
-RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
-
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates wget tzdata \
+    && adduser -D -u 1000 kkelk
 WORKDIR /app
-
-# Copy binary from builder
-COPY --from=builder /app/elk-helper .
-
-# Expose port
+ENV TZ=UTC
+COPY --from=builder /kkelk /app/kkelk
+# Public GET /version reads this file (docs/API.md).
+COPY --from=builder /writeversion /tmp/writeversion
+ARG PRODUCT=kkelk
+ARG GIT_COMMIT=unknown
+ARG GIT_VERSION=dev
+ARG BUILT_AT=
+RUN PRODUCT="$PRODUCT" GIT_COMMIT="$GIT_COMMIT" GIT_VERSION="$GIT_VERSION" BUILT_AT="$BUILT_AT" \
+    /tmp/writeversion /app/version.json && rm /tmp/writeversion
+USER kkelk
 EXPOSE 8080
-
-# Run the application
-CMD ["./elk-helper"]
-
+ENTRYPOINT ["/app/kkelk"]

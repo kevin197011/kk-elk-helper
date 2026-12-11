@@ -11,24 +11,27 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kevin/kk-aiops/kkcore/go/pkg/traceid"
 )
 
-// LarkClient handles Lark webhook notifications
+// LarkClient sends alert cards to a Lark or Teams webhook.
 type LarkClient struct {
-	webhookURL string
-	httpClient *http.Client
+	webhookURL       string
+	httpClient       *http.Client
+	skipWebhookCheck bool // tests only: httptest listens on loopback
+	teams            bool // channel type says Teams even when the URL host does not
 }
 
-// NewLarkClient creates a new Lark client
+// NewLarkClient creates a client that posts to webhookURL.
 func NewLarkClient(webhookURL string) *LarkClient {
 	return &LarkClient{
 		webhookURL: webhookURL,
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
+		httpClient: HTTP(),
 	}
 }
 
@@ -37,12 +40,28 @@ func (lc *LarkClient) SendAlert(ruleName, indexName string, logs []map[string]in
 	if logCount <= 0 {
 		logCount = len(logs)
 	}
+	if !lc.skipWebhookCheck {
+		if err := CheckWebhookURL(lc.webhookURL); err != nil {
+			return err
+		}
+	}
 
-	slog.Info("Sending alert to Lark", "rule_name", ruleName, "index_name", indexName, "log_count", logCount, "webhook_url", lc.webhookURL, "retry_times", retryTimes)
-	message := lc.buildMessage(ruleName, indexName, logs, logCount, fromTime, toTime)
+	teams := lc.teams || IsTeamsWebhook(lc.webhookURL)
+	channel := "lark"
+	if teams {
+		channel = "teams"
+	}
+	slog.Info("Sending alert webhook", "channel", channel, "rule_name", ruleName, "index_name", indexName, "log_count", logCount, "retry_times", retryTimes)
+
+	var message map[string]interface{}
+	if teams {
+		message = buildTeamsAlertPayload(ruleName, indexName, logs, logCount, fromTime, toTime, lc.webhookURL)
+	} else {
+		message = lc.buildMessage(ruleName, indexName, logs, logCount, fromTime, toTime)
+	}
 
 	for attempt := 1; attempt <= retryTimes; attempt++ {
-		slog.Debug("Lark send attempt", "rule_name", ruleName, "attempt", attempt, "max_attempts", retryTimes)
+		slog.Debug("Webhook send attempt", "channel", channel, "rule_name", ruleName, "attempt", attempt, "max_attempts", retryTimes)
 		body, err := json.Marshal(message)
 		if err != nil {
 			slog.Error("Failed to marshal message", "rule_name", ruleName, "error", err)
@@ -54,23 +73,38 @@ func (lc *LarkClient) SendAlert(ruleName, indexName string, logs []map[string]in
 			slog.Error("Failed to create request", "rule_name", ruleName, "error", err)
 			return fmt.Errorf("failed to create request: %w", err)
 		}
+		traceid.Inject(req)
 
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := lc.httpClient.Do(req)
 		if err != nil {
-			slog.Warn("Lark request failed", "rule_name", ruleName, "attempt", attempt, "error", err)
+			slog.Warn("Webhook request failed", "channel", channel, "rule_name", ruleName, "attempt", attempt, "error", err)
 			if attempt < retryTimes {
 				waitTime := backoffWithJitter(attempt)
 				time.Sleep(waitTime)
 				continue
 			}
-			slog.Error("Failed to send to Lark after all attempts", "rule_name", ruleName, "attempts", retryTimes, "error", err)
-			return fmt.Errorf("failed to send to Lark after %d attempts: %w", retryTimes, err)
+			slog.Error("Failed to send webhook after all attempts", "channel", channel, "rule_name", ruleName, "attempts", retryTimes, "error", err)
+			return fmt.Errorf("failed to send %s after %d attempts: %w", channel, retryTimes, err)
 		}
 
 		respBody, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
+
+		if teams {
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				slog.Info("Alert sent successfully to Teams", "rule_name", ruleName, "attempt", attempt, "status_code", resp.StatusCode)
+				return nil
+			}
+			slog.Warn("Teams webhook non-2xx", "rule_name", ruleName, "attempt", attempt, "status_code", resp.StatusCode, "response_body", string(respBody))
+			if attempt < retryTimes {
+				waitTime := backoffWithJitter(attempt)
+				time.Sleep(waitTime)
+				continue
+			}
+			return fmt.Errorf("teams webhook error: status %d body %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		}
 
 		var result map[string]interface{}
 		if err := json.Unmarshal(respBody, &result); err != nil {
@@ -103,8 +137,19 @@ func (lc *LarkClient) SendAlert(ruleName, indexName string, logs []map[string]in
 		}
 	}
 
-	slog.Error("Failed to send to Lark after all attempts", "rule_name", ruleName, "attempts", retryTimes)
-	return fmt.Errorf("failed to send to Lark after %d attempts", retryTimes)
+	slog.Error("Failed to send webhook after all attempts", "channel", channel, "rule_name", ruleName, "attempts", retryTimes)
+	return fmt.Errorf("failed to send %s after %d attempts", channel, retryTimes)
+}
+
+func backoffWithJitter(attempt int) time.Duration {
+	// Exponential backoff with upper bound and small jitter.
+	// attempt starts from 1.
+	base := time.Duration(1<<uint(attempt-1)) * time.Second // 1s,2s,4s,...
+	if base > 8*time.Second {
+		base = 8 * time.Second
+	}
+	jitter := time.Duration(rand.Intn(250)) * time.Millisecond
+	return base + jitter
 }
 
 func (lc *LarkClient) buildMessage(ruleName, indexName string, logs []map[string]interface{}, logCount int, fromTime, toTime time.Time) map[string]interface{} {

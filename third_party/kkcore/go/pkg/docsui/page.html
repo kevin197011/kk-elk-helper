@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
+  <title>{{.Title}}</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("kk_theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>{{.CSS}}</style>
+</head>
+<body>
+  <header class="kk-docs-top">
+    <a class="kk-docs-brand" href="/api/docs/integration">{{.Title}}</a>
+    <span class="kk-docs-spacer"></span>
+    <button type="button" class="kk-docs-pill" id="kk-docs-theme" aria-label="切换主题">主题</button>
+    <a class="kk-docs-pill primary" href="/api/docs">Swagger API</a>
+    <a class="kk-docs-pill" href="/api/docs/integration.md">Markdown</a>
+    <a class="kk-docs-pill" href="{{.ConsoleHref}}">管理台</a>
+  </header>
+  <div class="kk-docs-layout">
+    <nav class="kk-docs-toc" id="kk-docs-toc" aria-label="目录"></nav>
+    <main class="kk-docs-main">
+      <article class="kk-docs-card" id="doc">加载中…</article>
+    </main>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js" integrity="sha384-H+hy9ULve6xfxRkWIh/YOtvDdpXgV2fmAGQkIDTxIgZwNoaoBal14Di2YTMR6MzR" crossorigin="anonymous"></script>
+  <script>
+    (function () {
+      var btn = document.getElementById("kk-docs-theme");
+      function label() {
+        var t = document.documentElement.getAttribute("data-theme") || "light";
+        btn.textContent = t === "dark" ? "浅色" : "深色";
+      }
+      label();
+      btn.addEventListener("click", function () {
+        var cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+        var next = cur === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        try { localStorage.setItem("kk_theme", next); } catch (e) {}
+        label();
+      });
+    })();
+  </script>
+  <script>
+    (function () {
+      var el = document.getElementById("doc");
+      if (window.marked && marked.use) {
+        marked.use({ renderer: { html: function () { return ""; } } });
+      }
+      fetch("/api/docs/integration.md", { cache: "no-store" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.text();
+        })
+        .then(function (md) {
+          el.innerHTML = marked.parse(md);
+        })
+        .catch(function (e) {
+          el.innerHTML = '<p class="kk-docs-err">文档加载失败：' + e.message + "</p>";
+        });
+    })();
+  </script>
+  <script>
+    (function () {
+      var el = document.getElementById("doc");
+      var nav = document.getElementById("kk-docs-toc");
+      if (!el || !nav) return;
+      var built = false;
+      var links = [];
+      function fill() {
+        var heads = el.querySelectorAll("h2, h3");
+        if (!heads.length || built) return;
+        built = true;
+        heads.forEach(function (h, i) {
+          if (!h.id) h.id = "s" + i;
+          var a = document.createElement("a");
+          a.href = "#" + h.id;
+          a.textContent = h.textContent;
+          if (h.tagName === "H3") a.className = "h3";
+          a.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            h.scrollIntoView({ behavior: "smooth", block: "start" });
+            history.replaceState(null, "", "#" + h.id);
+            links.forEach(function (x) { x.classList.remove("is-active"); });
+            a.classList.add("is-active");
+          });
+          nav.appendChild(a);
+          links.push(a);
+        });
+        if ("IntersectionObserver" in window) {
+          var obs = new IntersectionObserver(function (entries) {
+            var hit = entries.filter(function (e) { return e.isIntersecting; })
+              .sort(function (a, b) { return a.boundingClientRect.top - b.boundingClientRect.top; })[0];
+            if (!hit || !hit.target.id) return;
+            links.forEach(function (a) {
+              a.classList.toggle("is-active", a.getAttribute("href") === "#" + hit.target.id);
+            });
+          }, { rootMargin: "-12% 0px -70% 0px", threshold: 0 });
+          heads.forEach(function (h) { obs.observe(h); });
+        }
+      }
+      new MutationObserver(fill).observe(el, { childList: true, subtree: true });
+      fill();
+    })();
+  </script>
+</body>
+</html>

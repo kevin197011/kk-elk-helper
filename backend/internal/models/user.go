@@ -1,4 +1,4 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
@@ -6,61 +6,78 @@
 package models
 
 import (
+	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-	"gorm.io/gorm"
+	kkcrypto "github.com/kevin/kk-aiops/kkcore/go/pkg/crypto"
+	"github.com/kevin/kk-aiops/kkcore/go/pkg/oidcrp"
 )
 
-// UserRole represents user role
 type UserRole string
 
 const (
-	RoleAdmin UserRole = "admin"
-	RoleUser  UserRole = "user"
+	RoleAdmin    UserRole = "admin"
+	RoleOperator UserRole = "operator"
+	RoleViewer   UserRole = "viewer"
 
-	// AuthSourceLocal marks users that sign in with username/password.
 	AuthSourceLocal = "local"
 )
 
-// User represents a user in the system
+// ParseRole maps inbound role strings onto the platform ladder.
+func ParseRole(s string) (UserRole, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "admin":
+		return RoleAdmin, true
+	case "operator", "editor":
+		return RoleOperator, true
+	case "viewer", "user":
+		return RoleViewer, true
+	default:
+		return "", false
+	}
+}
+
+func CanWrite(role string) bool {
+	return oidcrp.RoleAtLeast(role, "operator")
+}
+
 type User struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
-
-	Username    string     `gorm:"not null;uniqueIndex" json:"username"`         // 用户名
-	Password    string     `json:"-"`                                            // 密码（SSO 用户可为空）
-	Email       string     `gorm:"uniqueIndex" json:"email,omitempty"`           // 邮箱
-	Role        UserRole   `gorm:"default:'user'" json:"role"`                   // 角色：admin, user
-	Enabled     bool       `gorm:"default:true" json:"enabled"`                  // 是否启用
-	AuthSource  string     `gorm:"default:'local'" json:"auth_source,omitempty"` // local 或 oidc:<id>
-	LastLoginAt *time.Time `json:"last_login_at,omitempty"`                      // 最后登录时间
+	ID          uint       `db:"id" json:"id"`
+	CreatedAt   time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt   time.Time  `db:"updated_at" json:"updated_at"`
+	DeletedAt   *time.Time `db:"deleted_at" json:"-"`
+	Username    string     `db:"username" json:"username"`
+	Password    string     `db:"password" json:"-"`
+	Email       string     `db:"email" json:"email,omitempty"`
+	Role        UserRole   `db:"role" json:"role"`
+	RoleManual  bool       `db:"role_manual" json:"-"`
+	Enabled     bool       `db:"enabled" json:"enabled"`
+	AuthSource  string     `db:"auth_source" json:"auth_source,omitempty"`
+	AuthType    string     `db:"-" json:"auth_type,omitempty"`
+	LastLoginAt *time.Time `db:"last_login_at" json:"last_login_at,omitempty"`
 }
 
-// TableName specifies the table name for User
-func (User) TableName() string {
-	return "users"
-}
-
-// HashPassword hashes the password using bcrypt
 func (u *User) HashPassword(password string) error {
-	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hashed, err := kkcrypto.HashPassword(password)
 	if err != nil {
 		return err
 	}
-	u.Password = string(hashed)
+	u.Password = hashed
 	return nil
 }
 
-// CheckPassword checks if the provided password matches the hash
 func (u *User) CheckPassword(password string) bool {
-	err := bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(password))
-	return err == nil
+	return kkcrypto.CheckPassword(u.Password, password)
 }
 
-// IsAdmin checks if the user is an admin
 func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
+}
+
+func (u *User) FillAuthType() {
+	if u.AuthSource == "" || u.AuthSource == AuthSourceLocal {
+		u.AuthType = "local"
+		return
+	}
+	u.AuthType = "oidc"
 }

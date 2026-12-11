@@ -84,3 +84,4 @@ coverage/
 # Test files
 test-results/
 t.rb
+.ecc

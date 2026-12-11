@@ -1,0 +1,913 @@
+{
+	"openapi": "3.0.3",
+	"info": {
+		"title": "KKELK API",
+		"version": "0.5.0",
+		"description": "ES 日志告警 REST。认证：`Authorization: Bearer <jwt>`。角色：admin / operator / viewer。交互文档：`/api/docs`。"
+	},
+	"servers": [
+		{
+			"url": "/"
+		}
+	],
+	"tags": [
+		{
+			"name": "auth"
+		},
+		{
+			"name": "rules"
+		},
+		{
+			"name": "alerts"
+		},
+		{
+			"name": "es"
+		},
+		{
+			"name": "channels"
+		},
+		{
+			"name": "admin"
+		}
+	],
+	"paths": {
+		"/api/docs": {
+			"get": {
+				"summary": "List docs",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/alerts": {
+			"get": {
+				"tags": ["alerts"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "List alerts",
+				"responses": {
+					"200": {
+						"description": "WriteList"
+					}
+				}
+			}
+		},
+		"/api/v1/alerts/batch-delete": {
+			"post": {
+				"summary": "Create alerts batch delete",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/alerts/rule-stats": {
+			"get": {
+				"summary": "List alerts rule stats",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/alerts/rule-timeseries": {
+			"get": {
+				"summary": "List alerts rule timeseries",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/alerts/stats": {
+			"get": {
+				"summary": "List alerts stats",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/alerts/{id}": {
+			"get": {
+				"tags": ["alerts"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Get alert",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "alert"
+					}
+				}
+			},
+			"delete": {
+				"tags": ["alerts"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Delete alert",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "deleted"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/change-password": {
+			"post": {
+				"tags": ["auth"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Change password",
+				"responses": {
+					"200": {
+						"description": "ok"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/local/login": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Local login (alias)",
+				"responses": {
+					"200": {
+						"description": "ok"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/login": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Local login",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"required": ["username", "password"],
+								"properties": {
+									"username": {
+										"type": "string"
+									},
+									"password": {
+										"type": "string"
+									}
+								}
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "{token,user,expires_at}"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/logout": {
+			"post": {
+				"tags": ["auth"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Logout",
+				"responses": {
+					"200": {
+						"description": "ok"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/me": {
+			"get": {
+				"tags": ["auth"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Current user",
+				"responses": {
+					"200": {
+						"description": "user"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/password": {
+			"put": {
+				"summary": "Replace auth password",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/sso/oidc/{id}/callback": {
+			"get": {
+				"summary": "Get sso oidc callback",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/sso/oidc/{id}/login": {
+			"get": {
+				"summary": "Get sso oidc login",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/sso/providers": {
+			"get": {
+				"tags": ["auth"],
+				"summary": "Public SSO providers",
+				"responses": {
+					"200": {
+						"description": "{items}"
+					}
+				}
+			}
+		},
+		"/api/v1/es-configs": {
+			"get": {
+				"tags": ["es"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "List ES configs",
+				"responses": {
+					"200": {
+						"description": "{items}"
+					}
+				}
+			},
+			"post": {
+				"tags": ["es"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Create ES config",
+				"responses": {
+					"201": {
+						"description": "config"
+					}
+				}
+			}
+		},
+		"/api/v1/es-configs/{id}": {
+			"get": {
+				"tags": ["es"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Get ES config",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "config"
+					}
+				}
+			},
+			"put": {
+				"tags": ["es"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Update ES config",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "config"
+					}
+				}
+			},
+			"delete": {
+				"tags": ["es"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Delete ES config",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "deleted"
+					}
+				}
+			}
+		},
+		"/api/v1/es-configs/{id}/set-default": {
+			"post": {
+				"summary": "Create es configs set default",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/es-configs/{id}/test": {
+			"post": {
+				"summary": "Create es configs test",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/channels": {
+			"get": {
+				"tags": ["channels"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "List notification channels",
+				"responses": {
+					"200": {
+						"description": "{items}"
+					}
+				}
+			},
+			"post": {
+				"tags": ["channels"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Create notification channel",
+				"responses": {
+					"201": {
+						"description": "config"
+					}
+				}
+			}
+		},
+		"/api/v1/channels/{id}": {
+			"get": {
+				"tags": ["channels"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Get notification channel",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "config"
+					}
+				}
+			},
+			"put": {
+				"tags": ["channels"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Update notification channel",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "config"
+					}
+				}
+			},
+			"delete": {
+				"tags": ["channels"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Delete notification channel",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "deleted"
+					}
+				}
+			}
+		},
+		"/api/v1/channels/{id}/set-default": {
+			"post": {
+				"summary": "Set default notification channel",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/channels/{id}/test": {
+			"post": {
+				"summary": "Test notification channel webhook",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/openapi.json": {
+			"get": {
+				"summary": "OpenAPI spec",
+				"responses": {
+					"200": {
+						"description": "spec"
+					}
+				}
+			}
+		},
+		"/api/v1/permissions": {
+			"get": {
+				"summary": "List permissions",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/roles": {
+			"get": {
+				"summary": "List roles",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"post": {
+				"summary": "Create roles",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/roles/{id}": {
+			"delete": {
+				"summary": "Delete roles",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"patch": {
+				"summary": "Update roles",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/roles/{id}/permissions": {
+			"get": {
+				"summary": "List roles permissions",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"put": {
+				"summary": "Replace roles permissions",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/rules": {
+			"get": {
+				"tags": ["rules"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "List rules",
+				"responses": {
+					"200": {
+						"description": "{items} or WriteList"
+					}
+				}
+			},
+			"post": {
+				"tags": ["rules"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Create rule",
+				"responses": {
+					"201": {
+						"description": "rule"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/batch-delete": {
+			"post": {
+				"summary": "Create rules batch delete",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/export": {
+			"get": {
+				"summary": "Get rules export",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/import": {
+			"post": {
+				"summary": "Create rules import",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/test": {
+			"post": {
+				"summary": "Create rules test",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/{id}": {
+			"get": {
+				"tags": ["rules"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Get rule",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "rule"
+					}
+				}
+			},
+			"put": {
+				"tags": ["rules"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Update rule",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "rule"
+					}
+				}
+			},
+			"delete": {
+				"tags": ["rules"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Delete rule",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/id"
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "deleted"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/{id}/clone": {
+			"post": {
+				"summary": "Create rules clone",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/rules/{id}/toggle": {
+			"post": {
+				"summary": "Create rules toggle",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/sso/providers": {
+			"get": {
+				"tags": ["admin"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Admin SSO providers",
+				"responses": {
+					"200": {
+						"description": "{items}"
+					}
+				}
+			},
+			"post": {
+				"summary": "Create sso providers",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/sso/providers/{id}": {
+			"delete": {
+				"summary": "Delete sso providers",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"put": {
+				"summary": "Replace sso providers",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/sso/providers/{id}/toggle": {
+			"post": {
+				"summary": "Create sso providers toggle",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/status": {
+			"get": {
+				"tags": ["alerts"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Status",
+				"responses": {
+					"200": {
+						"description": "status"
+					}
+				}
+			}
+		},
+		"/api/v1/system-config/cleanup": {
+			"get": {
+				"summary": "Get system config cleanup",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"put": {
+				"summary": "Replace system config cleanup",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/system-config/cleanup/manual": {
+			"post": {
+				"summary": "Create system config cleanup manual",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/users": {
+			"get": {
+				"tags": ["admin"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "List users",
+				"responses": {
+					"200": {
+						"description": "{items}"
+					}
+				}
+			},
+			"post": {
+				"tags": ["admin"],
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"summary": "Create user",
+				"responses": {
+					"201": {
+						"description": "user"
+					}
+				}
+			}
+		},
+		"/api/v1/users/{id}": {
+			"delete": {
+				"summary": "Delete users",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"get": {
+				"summary": "Get users",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			},
+			"put": {
+				"summary": "Replace users",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/api/v1/users/{id}/reset-password": {
+			"post": {
+				"summary": "Create users reset password",
+				"responses": {
+					"200": {
+						"description": "OK"
+					}
+				}
+			}
+		},
+		"/health": {
+			"get": {
+				"summary": "Health",
+				"responses": {
+					"200": {
+						"description": "ok"
+					}
+				}
+			}
+		},
+		"/ready": {
+			"get": {
+				"summary": "Ready",
+				"responses": {
+					"200": {
+						"description": "ok"
+					}
+				}
+			}
+		}
+	},
+	"components": {
+		"parameters": {
+			"id": {
+				"name": "id",
+				"in": "path",
+				"required": true,
+				"schema": {
+					"type": "integer"
+				}
+			}
+		},
+		"securitySchemes": {
+			"bearer": {
+				"type": "http",
+				"scheme": "bearer",
+				"bearerFormat": "JWT"
+			}
+		}
+	}
+}

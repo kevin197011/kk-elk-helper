@@ -1,32 +1,21 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
 
 package models
 
-import (
-	"time"
-
-	"gorm.io/gorm"
-)
+import "time"
 
 const SSOTypeOIDC = "oidc"
 
-// SSOProvider stores OIDC IdP configuration.
 type SSOProvider struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
-
-	Type       string `gorm:"not null;default:'oidc'" json:"type"`
-	Name       string `gorm:"not null" json:"name"`
-	Enabled    bool   `gorm:"default:true" json:"enabled"`
-	ConfigJSON string `gorm:"column:config_json;type:text;not null" json:"config_json"`
-}
-
-// TableName specifies the table name for SSOProvider.
-func (SSOProvider) TableName() string {
-	return "sso_providers"
+	ID         uint       `db:"id" json:"id"`
+	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time  `db:"updated_at" json:"updated_at"`
+	DeletedAt  *time.Time `db:"deleted_at" json:"-"`
+	Type       string     `db:"type" json:"type"`
+	Name       string     `db:"name" json:"name"`
+	Enabled    bool       `db:"enabled" json:"enabled"`
+	ConfigJSON string     `db:"config_json" json:"config_json"`
 }

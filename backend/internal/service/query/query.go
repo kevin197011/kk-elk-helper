@@ -19,8 +19,8 @@ import (
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
-	"github.com/kk/elk-helper/backend/internal/config"
-	"github.com/kk/elk-helper/backend/internal/models"
+	"github.com/kevin197011/kkelk/internal/config"
+	"github.com/kevin197011/kkelk/internal/models"
 )
 
 const (
@@ -35,15 +35,18 @@ type Service struct {
 
 // NewService creates a new query service using environment variables (backward compatibility)
 func NewService() (*Service, error) {
+	if config.Current == nil {
+		return nil, fmt.Errorf("config not loaded")
+	}
 	cfg := elasticsearch.Config{
-		Addresses: []string{config.AppConfig.ES.URL},
+		Addresses: []string{config.Current.ES.URL},
 		// Connection pool settings for high concurrency (1000+ rules)
 		MaxRetries: 3,
 	}
 
-	if config.AppConfig.ES.Username != "" && config.AppConfig.ES.Password != "" {
-		cfg.Username = config.AppConfig.ES.Username
-		cfg.Password = config.AppConfig.ES.Password
+	if config.Current.ES.Username != "" && config.Current.ES.Password != "" {
+		cfg.Username = config.Current.ES.Username
+		cfg.Password = config.Current.ES.Password
 	}
 
 	// Configure HTTP transport for high concurrency
@@ -56,15 +59,15 @@ func NewService() (*Service, error) {
 	}
 
 	// Configure SSL/TLS for env-based ES connection
-	if config.AppConfig.ES.UseSSL || strings.HasPrefix(config.AppConfig.ES.URL, "https://") {
+	if config.Current.ES.UseSSL || strings.HasPrefix(config.Current.ES.URL, "https://") {
 		tlsConfig := &tls.Config{
-			InsecureSkipVerify: config.AppConfig.ES.SkipVerify,
+			InsecureSkipVerify: config.Current.ES.SkipVerify,
 		}
 
 		// Add CA certificate if provided
-		if config.AppConfig.ES.CACertificate != "" {
+		if config.Current.ES.CACertificate != "" {
 			caCertPool := x509.NewCertPool()
-			if !caCertPool.AppendCertsFromPEM([]byte(config.AppConfig.ES.CACertificate)) {
+			if !caCertPool.AppendCertsFromPEM([]byte(config.Current.ES.CACertificate)) {
 				return nil, fmt.Errorf("failed to parse ES_CA_CERTIFICATE")
 			}
 			tlsConfig.RootCAs = caCertPool
@@ -180,8 +183,8 @@ func (s *Service) QueryLogs(ctx context.Context, rule *models.Rule, fromTime, to
 	// If caller already has a deadline, keep the earlier one.
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		timeout := 30 * time.Second
-		if config.AppConfig != nil && config.AppConfig.ES.QueryTimeoutSeconds > 0 {
-			timeout = time.Duration(config.AppConfig.ES.QueryTimeoutSeconds) * time.Second
+		if config.Current != nil && config.Current.ES.QueryTimeout > 0 {
+			timeout = time.Duration(config.Current.ES.QueryTimeout) * time.Second
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)

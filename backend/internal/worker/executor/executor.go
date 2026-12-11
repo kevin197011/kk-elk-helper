@@ -11,13 +11,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/kk/elk-helper/backend/internal/config"
-	"github.com/kk/elk-helper/backend/internal/models"
-	"github.com/kk/elk-helper/backend/internal/service/alert"
-	es_config "github.com/kk/elk-helper/backend/internal/service/esconfig"
-	"github.com/kk/elk-helper/backend/internal/service/query"
-	"github.com/kk/elk-helper/backend/internal/service/rule"
-	"github.com/kk/elk-helper/backend/internal/worker/notifier"
+	"github.com/kevin197011/kkelk/internal/config"
+	"github.com/kevin197011/kkelk/internal/models"
+	"github.com/kevin197011/kkelk/internal/service/alert"
+	es_config "github.com/kevin197011/kkelk/internal/service/esconfig"
+	"github.com/kevin197011/kkelk/internal/service/query"
+	"github.com/kevin197011/kkelk/internal/service/rule"
+	"github.com/kevin197011/kkelk/internal/worker/notifier"
 )
 
 // recordAttemptMarker updates last_run_time before ES when the rule has never succeeded.
@@ -116,10 +116,9 @@ func (e *Executor) ExecuteRuleWithOptions(ctx context.Context, ruleModel *models
 
 	e.recordAttemptMarker(ruleModel, currentTime)
 
-	if !notifier.HasNotificationTarget(ruleModel) {
-		errMsg := "no notification channel or legacy lark_webhook configured for rule"
-		slog.Error("No notification target configured", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "channel_count", len(ruleModel.Channels))
-		return fmt.Errorf("%s", errMsg)
+	if !notifier.HasTarget(ruleModel) {
+		slog.Error("No notification target configured", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "channels", len(ruleModel.Channels))
+		return fmt.Errorf("no enabled channel or lark_webhook configured for rule %d", ruleModel.ID)
 	}
 
 	// Get query service based on rule's ES config
@@ -174,25 +173,26 @@ func (e *Executor) sendAlertAsync(ruleModel *models.Rule, logs []map[string]inte
 	originalLogCount := len(logs)
 	logsForNotify := logs
 	if len(logsForNotify) > 10 {
-		// 告警通知只需要少量样本，避免 payload 过大
+		// Alert notify only needs a few samples; keep the payload small.
 		logsForNotify = logsForNotify[:10]
 	}
 
-	slog.Info("Sending alert notification", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "channel_count", len(ruleModel.Channels), "retry_times", e.retryTimes)
+	slog.Info("Sending alert notification", "rule_id", ruleModel.ID, "rule_name", ruleModel.Name, "channels", len(ruleModel.Channels), "retry_times", e.retryTimes)
 
 	sendTimeout := 20 * time.Second
-	if config.AppConfig != nil && config.AppConfig.Worker.AlertSendTimeoutSeconds > 0 {
-		sendTimeout = time.Duration(config.AppConfig.Worker.AlertSendTimeoutSeconds) * time.Second
+	if config.Current != nil && config.Current.Worker.AlertTimeout > 0 {
+		sendTimeout = time.Duration(config.Current.Worker.AlertTimeout) * time.Second
 	}
 
 	sendCtx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 	defer cancel()
 
 	err := func() error {
+		// Notifier HTTP client already times out; context is a second deadline.
 		type result struct{ err error }
 		ch := make(chan result, 1)
 		go func() {
-			ch <- result{err: notifier.DispatchAlert(ruleModel, logsForNotify, originalLogCount, fromTime, toTime, e.retryTimes)}
+			ch <- result{err: notifier.Dispatch(ruleModel, logsForNotify, originalLogCount, fromTime, toTime, e.retryTimes)}
 		}()
 
 		select {

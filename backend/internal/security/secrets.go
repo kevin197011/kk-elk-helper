@@ -6,14 +6,12 @@
 package security
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
+
+	kkcrypto "github.com/kevin/kk-aiops/kkcore/go/pkg/crypto"
 )
 
 const encryptedPrefix = "enc:"
@@ -47,23 +45,10 @@ func Encrypt(plaintext string, key []byte) (string, error) {
 	if len(key) != 32 {
 		return "", fmt.Errorf("encryption key must be 32 bytes (got %d)", len(key))
 	}
-
-	block, err := aes.NewCipher(key)
+	payload, err := kkcrypto.Encrypt(key, []byte(plaintext))
 	if err != nil {
-		return "", fmt.Errorf("new cipher: %w", err)
+		return "", err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("new gcm: %w", err)
-	}
-
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("read nonce: %w", err)
-	}
-
-	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), nil)
-	payload := append(nonce, ciphertext...)
 	return encryptedPrefix + base64.RawStdEncoding.EncodeToString(payload), nil
 }
 
@@ -81,24 +66,7 @@ func Decrypt(value string, key []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("decode encrypted payload: %w", err)
 	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf("new cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("new gcm: %w", err)
-	}
-
-	nonceSize := gcm.NonceSize()
-	if len(payload) < nonceSize {
-		return "", errors.New("encrypted payload too short")
-	}
-
-	nonce := payload[:nonceSize]
-	ciphertext := payload[nonceSize:]
-	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
+	plain, err := kkcrypto.Decrypt(key, payload)
 	if err != nil {
 		return "", fmt.Errorf("decrypt: %w", err)
 	}

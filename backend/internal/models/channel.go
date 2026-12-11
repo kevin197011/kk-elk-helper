@@ -1,48 +1,29 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
 
 package models
 
-import (
-	"time"
-
-	"gorm.io/gorm"
-)
+import "time"
 
 const (
-	ChannelTypeLark  = "lark"
-	ChannelTypeTeams = "teams"
+	ChannelLark  = "lark"
+	ChannelTeams = "teams"
 )
 
-// Channel represents a notification channel (Lark or Teams webhook).
 type Channel struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
-
-	Name        string     `gorm:"not null;uniqueIndex" json:"name"`
-	Type        string     `gorm:"not null;default:lark;size:32" json:"type"`
-	WebhookURL  string     `gorm:"not null;type:text" json:"webhook_url"`
-	IsDefault   bool       `gorm:"default:false" json:"is_default"`
-	Description string     `json:"description,omitempty"`
-	Enabled     bool       `gorm:"default:true" json:"enabled"`
-	LastTestAt  *time.Time `json:"last_test_at,omitempty"`
-	TestStatus  string     `gorm:"default:unknown" json:"test_status"`
-	TestError   string     `gorm:"type:text" json:"test_error,omitempty"`
-
-	// UsageCount is populated by list APIs; not a DB column.
-	UsageCount int64 `gorm:"-" json:"usage_count"`
-}
-
-// TableName specifies the table name for Channel.
-func (Channel) TableName() string {
-	return "channels"
-}
-
-// IsValidChannelType reports whether t is a supported channel type.
-func IsValidChannelType(t string) bool {
-	return t == ChannelTypeLark || t == ChannelTypeTeams
+	ID          uint       `db:"id" json:"id"`
+	CreatedAt   time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt   time.Time  `db:"updated_at" json:"updated_at"`
+	DeletedAt   *time.Time `db:"deleted_at" json:"-"`
+	Name        string     `db:"name" json:"name"`
+	Type        string     `db:"type" json:"type"`
+	WebhookURL  string     `db:"webhook_url" json:"webhook_url"`
+	IsDefault   bool       `db:"is_default" json:"is_default"`
+	Description string     `db:"description" json:"description,omitempty"`
+	Enabled     bool       `db:"enabled" json:"enabled"`
+	LastTestAt  *time.Time `db:"last_test_at" json:"last_test_at,omitempty"`
+	TestStatus  string     `db:"test_status" json:"test_status"`
+	TestError   string     `db:"test_error" json:"test_error,omitempty"`
 }

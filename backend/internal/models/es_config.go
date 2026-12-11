@@ -1,41 +1,29 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
 
 package models
 
-import (
-	"time"
+import "time"
 
-	"gorm.io/gorm"
-)
-
-// ESConfig represents Elasticsearch data source configuration
 type ESConfig struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
-
-	Name            string `gorm:"not null;uniqueIndex" json:"name"`        // 配置名称
-	URL             string `gorm:"not null" json:"url"`                     // ES 地址
-	Username        string `json:"username,omitempty"`                      // 用户名（可选）
-	Password        string `gorm:"type:text" json:"-"`                      // 密码（不返回）
-	PasswordEnc     string `gorm:"type:text" json:"-"`                      // 加密后的密码（未来扩展）
-	UseSSL          bool   `gorm:"default:false" json:"use_ssl"`            // 是否使用 SSL/TLS
-	SkipVerify      bool   `gorm:"default:false" json:"skip_verify"`        // 是否跳过证书验证（仅用于开发/测试）
-	CACertificate   string `gorm:"type:text" json:"-"`                      // CA 证书内容（不返回）
-	IsDefault       bool   `gorm:"default:false" json:"is_default"`         // 是否为默认配置
-	Description     string `json:"description,omitempty"`                   // 描述
-	Enabled         bool   `gorm:"default:true" json:"enabled"`             // 是否启用
-	LastTestAt      *time.Time `json:"last_test_at,omitempty"`              // 最后测试时间
-	TestStatus      string `gorm:"default:unknown" json:"test_status"`      // 测试状态：unknown, success, failed
-	TestError       string `gorm:"type:text" json:"test_error,omitempty"`   // 测试错误信息
+	ID            uint       `db:"id" json:"id"`
+	CreatedAt     time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt     time.Time  `db:"updated_at" json:"updated_at"`
+	DeletedAt     *time.Time `db:"deleted_at" json:"-"`
+	Name          string     `db:"name" json:"name"`
+	URL           string     `db:"url" json:"url"`
+	Username      string     `db:"username" json:"username,omitempty"`
+	Password      string     `db:"password" json:"-"`
+	PasswordEnc   string     `db:"password_enc" json:"-"`
+	UseSSL        bool       `db:"use_ssl" json:"use_ssl"`
+	SkipVerify    bool       `db:"skip_verify" json:"skip_verify"`
+	CACertificate string     `db:"ca_certificate" json:"-"`
+	IsDefault     bool       `db:"is_default" json:"is_default"`
+	Description   string     `db:"description" json:"description,omitempty"`
+	Enabled       bool       `db:"enabled" json:"enabled"`
+	LastTestAt    *time.Time `db:"last_test_at" json:"last_test_at,omitempty"`
+	TestStatus    string     `db:"test_status" json:"test_status"`
+	TestError     string     `db:"test_error" json:"test_error,omitempty"`
 }
-
-// TableName specifies the table name for ESConfig
-func (ESConfig) TableName() string {
-	return "es_configs"
-}
-

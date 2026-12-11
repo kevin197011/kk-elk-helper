@@ -1,235 +1,235 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
 
-import { useEffect } from 'react';
-import { Modal, Form, Input, Switch, App } from 'antd';
-import { useMutation } from '@tanstack/react-query';
-import { esConfigApi, ESConfig } from '../services/api';
+import { SubmitEvent, useEffect, useState } from "react";
+import {
+	Input,
+	Modal,
+	ModalFooter,
+	Textarea,
+	Toggle,
+	useFeedback,
+	i18nT,
+} from "@kkcore/web";
+import { api } from "../lib/api";
+import { errMsg } from "../lib/util";
+import type { ESConfig } from "../lib/types";
 
-const { TextArea } = Input;
+export function ESConfigEditDialog({
+	open,
+	onOpenChange,
+	config,
+	onSuccess,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	config?: ESConfig | null;
+	onSuccess?: () => void;
+}) {
+	const { toast } = useFeedback();
+	const isEdit = !!config;
+	const [busy, setBusy] = useState(false);
+	const [name, setName] = useState("");
+	const [url, setUrl] = useState("");
+	const [username, setUsername] = useState("");
+	const [password, setPassword] = useState("");
+	const [useSsl, setUseSsl] = useState(false);
+	const [skipVerify, setSkipVerify] = useState(false);
+	const [ca, setCa] = useState("");
+	const [description, setDescription] = useState("");
+	const [enabled, setEnabled] = useState(true);
+	const [isDefault, setIsDefault] = useState(false);
 
-interface ESConfigEditDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  config?: ESConfig | null;
-  onSuccess?: () => void;
-}
+	useEffect(() => {
+		if (!open) return;
+		if (config) {
+			setName(config.name);
+			setUrl(config.url);
+			setUsername(config.username || "");
+			setPassword("");
+			setUseSsl(!!config.use_ssl);
+			setSkipVerify(!!config.skip_verify);
+			setCa("");
+			setDescription(config.description || "");
+			setEnabled(config.enabled);
+			setIsDefault(config.is_default);
+		} else {
+			setName("");
+			setUrl("");
+			setUsername("");
+			setPassword("");
+			setUseSsl(false);
+			setSkipVerify(false);
+			setCa("");
+			setDescription("");
+			setEnabled(true);
+			setIsDefault(false);
+		}
+	}, [open, config]);
 
-export default function ESConfigEditDialog({
-  open,
-  onOpenChange,
-  config,
-  onSuccess,
-}: ESConfigEditDialogProps) {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
-  const isEdit = !!config;
+	function onUrlChange(value: string) {
+		setUrl(value);
+		const v = value.trim().toLowerCase();
+		if (v.includes("https://")) setUseSsl(true);
+		else if (v.startsWith("http://") && !v.includes("https://"))
+			setUseSsl(false);
+	}
 
-  useEffect(() => {
-    if (open) {
-      if (config) {
-        form.setFieldsValue({
-          ...config,
-          password: '',
-          ca_certificate: '',
-        });
-      } else {
-        form.resetFields();
-      }
-    }
-  }, [config, form, open]);
+	async function onSave(e: SubmitEvent) {
+		e.preventDefault();
+		const urls = url
+			.split(";")
+			.map((u) => u.trim())
+			.filter(Boolean);
+		for (const u of urls) {
+			if (!u.startsWith("http://") && !u.startsWith("https://")) {
+				toast({ kind: "err", message: i18nT("tpl.08548cf152", { p0: u }) });
+				return;
+			}
+		}
+		setBusy(true);
+		const body: Partial<ESConfig> = {
+			name,
+			url,
+			username,
+			password: isEdit && password === "" ? undefined : password || "",
+			use_ssl: useSsl,
+			skip_verify: skipVerify,
+			ca_certificate: isEdit && ca === "" ? undefined : ca,
+			description,
+			enabled,
+			is_default: isDefault,
+		};
+		try {
+			if (isEdit && config) {
+				await api(`/es-configs/${config.id}`, {
+					method: "PUT",
+					body: JSON.stringify(body),
+				});
+				toast({ kind: "ok", message: i18nT("toast.updateOk") });
+			} else {
+				await api("/es-configs", {
+					method: "POST",
+					body: JSON.stringify(body),
+				});
+				toast({ kind: "ok", message: i18nT("toast.createOk") });
+			}
+			onSuccess?.();
+		} catch (ex: unknown) {
+			toast({
+				kind: "err",
+				message: errMsg(
+					ex,
+					isEdit ? i18nT("toast.updateFailed") : i18nT("toast.createFailed"),
+				),
+			});
+		} finally {
+			setBusy(false);
+		}
+	}
 
-  const createMutation = useMutation({
-    mutationFn: (data: Partial<ESConfig>) => esConfigApi.create(data),
-    onSuccess: () => {
-      message.success('创建成功');
-      onSuccess?.();
-    },
-    onError: (error: any) => {
-      message.error(error?.response?.data?.error || '创建失败');
-    },
-  });
-
-  const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: Partial<ESConfig> }) =>
-      esConfigApi.update(id, data),
-    onSuccess: () => {
-      message.success('更新成功');
-      onSuccess?.();
-    },
-    onError: (error: any) => {
-      message.error(error?.response?.data?.error || '更新失败');
-    },
-  });
-
-  const handleSubmit = async () => {
-    try {
-      const values = await form.validateFields();
-      
-      // Ensure password field is always included, even if empty
-      // This is important for creation - empty password should be saved as empty string
-      if (!isEdit && values.password === undefined) {
-        values.password = '';
-      }
-      
-      if (isEdit && config) {
-        updateMutation.mutate({ id: config.id, data: values });
-      } else {
-        createMutation.mutate(values);
-      }
-    } catch (error) {
-      // Form validation failed
-    }
-  };
-
-  const handleUrlChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value.trim().toLowerCase();
-    if (value.includes('https://')) {
-      form.setFieldsValue({ use_ssl: true });
-    } else if (value.startsWith('http://') && !value.includes('https://')) {
-      form.setFieldsValue({ use_ssl: false });
-    }
-  };
-
-  return (
-    <Modal
-      title={isEdit ? '编辑数据源配置' : '新建数据源配置'}
-      open={open}
-      onCancel={() => onOpenChange(false)}
-      onOk={handleSubmit}
-      confirmLoading={createMutation.isPending || updateMutation.isPending}
-      okText="保存"
-      cancelText="取消"
-      width={600}
-      destroyOnClose
-    >
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          enabled: true,
-          is_default: false,
-          use_ssl: false,
-          skip_verify: false,
-        }}
-        style={{ marginTop: 16 }}
-      >
-        <Form.Item
-          name="name"
-          label="配置名称"
-          rules={[{ required: true, message: '请输入配置名称' }]}
-        >
-          <Input placeholder="例如：生产环境 ES" />
-        </Form.Item>
-
-        <Form.Item
-          name="url"
-          label="ES 地址"
-          rules={[
-            { required: true, message: '请输入 ES 地址' },
-            {
-              validator: (_, value) => {
-                if (!value) return Promise.resolve();
-                const urls = value.split(';').map((u: string) => u.trim()).filter((u: string) => u);
-                for (const url of urls) {
-                  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-                    return Promise.reject(`地址必须以 http:// 或 https:// 开头: ${url}`);
-                  }
-                }
-                return Promise.resolve();
-              },
-            },
-          ]}
-          extra={
-            <div style={{ fontSize: 12 }}>
-              <div>• 单节点: 直接输入地址，如 https://10.170.1.54:9200</div>
-              <div>• 多节点: 用分号分隔多个地址，系统会轮询查询</div>
-            </div>
-          }
-        >
-          <TextArea
-            rows={2}
-            placeholder="https://10.170.1.54:9200 或 https://es1:9200;https://es2:9200"
-            onChange={handleUrlChange}
-          />
-        </Form.Item>
-
-        <Form.Item name="username" label="用户名（可选）">
-          <Input placeholder="留空则使用无认证连接" />
-        </Form.Item>
-
-        <Form.Item
-          name="password"
-          label={isEdit ? '密码（留空则不修改）' : '密码'}
-          extra={isEdit ? '当前已配置密码。留空则保持原密码不变' : undefined}
-        >
-          <Input.Password placeholder={isEdit ? '••••••••' : '密码'} />
-        </Form.Item>
-
-        <Form.Item
-          name="use_ssl"
-          label="启用 SSL/TLS"
-          valuePropName="checked"
-          extra="启用后使用 HTTPS 加密连接"
-        >
-          <Switch />
-        </Form.Item>
-
-        <Form.Item noStyle shouldUpdate={(prev, cur) => prev.use_ssl !== cur.use_ssl}>
-          {({ getFieldValue }) =>
-            getFieldValue('use_ssl') && (
-              <>
-                <Form.Item
-                  name="skip_verify"
-                  label="跳过证书验证"
-                  valuePropName="checked"
-                  extra="仅用于开发/测试环境，生产环境不建议使用"
-                >
-                  <Switch />
-                </Form.Item>
-
-                <Form.Item noStyle shouldUpdate={(prev, cur) => prev.skip_verify !== cur.skip_verify}>
-                  {({ getFieldValue: getValue }) =>
-                    !getValue('skip_verify') && (
-                      <Form.Item
-                        name="ca_certificate"
-                        label={`CA 证书${isEdit ? '（留空则不修改）' : ''}（可选）`}
-                        extra="用于验证服务器证书的 CA 证书（PEM 格式）"
-                      >
-                        <TextArea rows={4} placeholder="PEM 格式的 CA 证书内容" />
-                      </Form.Item>
-                    )
-                  }
-                </Form.Item>
-              </>
-            )
-          }
-        </Form.Item>
-
-        <Form.Item name="description" label="描述">
-          <TextArea rows={2} placeholder="配置描述（可选）" />
-        </Form.Item>
-
-        <Form.Item
-          name="enabled"
-          label="启用配置"
-          valuePropName="checked"
-          extra="禁用后此配置将不会被使用"
-        >
-          <Switch />
-        </Form.Item>
-
-        <Form.Item
-          name="is_default"
-          label="设为默认"
-          valuePropName="checked"
-          extra="设为默认后，其他配置的默认状态将被取消"
-        >
-          <Switch />
-        </Form.Item>
-      </Form>
-    </Modal>
-  );
+	return (
+		<Modal
+			open={open}
+			title={
+				isEdit ? i18nT("action.editDatasource") : i18nT("action.newDatasource")
+			}
+			onClose={() => !busy && onOpenChange(false)}
+			size="lg"
+			footer={
+				<ModalFooter
+					formId="kkelk-es-form"
+					onCancel={() => onOpenChange(false)}
+					submitLabel={i18nT("action.save")}
+					loading={busy}
+				/>
+			}
+		>
+			<form id="kkelk-es-form" className="form-stack" onSubmit={onSave}>
+				<Input
+					label={i18nT("field.name")}
+					value={name}
+					onChange={(e) => setName(e.target.value)}
+					required
+					placeholder={i18nT("env.prodEs")}
+				/>
+				<Textarea
+					label={i18nT("field.address")}
+					value={url}
+					onChange={(e) => onUrlChange(e.target.value)}
+					required
+					rows={2}
+					placeholder={i18nT("hint.esUrls")}
+				/>
+				<div className="cleanup-row">
+					<Input
+						label={i18nT("field.username")}
+						value={username}
+						onChange={(e) => setUsername(e.target.value)}
+						placeholder={i18nT("common.optional")}
+					/>
+					<Input
+						label={
+							isEdit
+								? i18nT("field.passwordLeaveBlank")
+								: i18nT("field.password")
+						}
+						type="password"
+						value={password}
+						onChange={(e) => setPassword(e.target.value)}
+						placeholder={isEdit ? "••••••••" : i18nT("common.optional")}
+					/>
+				</div>
+				<details className="settings-advanced">
+					<summary>{i18nT("u.99b807e36a")}</summary>
+					<div className="form-stack" style={{ marginTop: "0.75rem" }}>
+						<Toggle
+							label={i18nT("settings.enableTls")}
+							checked={useSsl}
+							onChange={(e) => setUseSsl(e.target.checked)}
+						/>
+						{useSsl ? (
+							<Toggle
+								label={i18nT("settings.skipTlsVerify")}
+								checked={skipVerify}
+								onChange={(e) => setSkipVerify(e.target.checked)}
+							/>
+						) : null}
+						{useSsl && !skipVerify ? (
+							<Textarea
+								label={i18nT("tpl.b1cb292648", {
+									p0: isEdit ? i18nT("hint.leaveBlankKeepParen") : "",
+								})}
+								value={ca}
+								onChange={(e) => setCa(e.target.value)}
+								rows={3}
+								placeholder={i18nT("field.pemOptional")}
+							/>
+						) : null}
+					</div>
+				</details>
+				<Textarea
+					label={i18nT("field.description")}
+					value={description}
+					onChange={(e) => setDescription(e.target.value)}
+					rows={2}
+					placeholder={i18nT("common.optional")}
+				/>
+				<div className="cleanup-row">
+					<Toggle
+						label={i18nT("action.enable")}
+						checked={enabled}
+						onChange={(e) => setEnabled(e.target.checked)}
+					/>
+					<Toggle
+						label={i18nT("action.setDefault")}
+						checked={isDefault}
+						onChange={(e) => setIsDefault(e.target.checked)}
+					/>
+				</div>
+			</form>
+		</Modal>
+	);
 }

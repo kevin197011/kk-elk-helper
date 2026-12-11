@@ -7,23 +7,21 @@ package sso
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/kk/elk-helper/backend/internal/models"
-	"golang.org/x/oauth2"
-	"gorm.io/gorm"
+	"github.com/kevin/kk-aiops/kkcore/go/pkg/oidcrp"
+	"github.com/kevin197011/kkelk/internal/config"
+	"github.com/kevin197011/kkelk/internal/models"
+	"github.com/kevin197011/kkelk/internal/security"
+	"github.com/kevin197011/kkelk/internal/store"
 )
 
 // OIDCConfig holds OIDC IdP settings stored in config_json.
@@ -53,37 +51,40 @@ type AdminProviderItem struct {
 	Config  map[string]interface{} `json:"config"`
 }
 
+// ExchangeResult is the verified identity from an OIDC code exchange.
+type ExchangeResult struct {
+	Username string
+	Sub      string
+	Roles    []string
+}
+
 type oidcRuntime struct {
-	id          uint
-	name        string
-	cfg         OIDCConfig
-	provider    *oidc.Provider
-	verifier    *oidc.IDTokenVerifier
-	oauthConfig *oauth2.Config
+	id   uint
+	name string
+	cfg  OIDCConfig
 }
 
 // Service manages SSO providers and OIDC login runtime.
 type Service struct {
-	db *gorm.DB
+	Store *store.Store
+	rp    *oidcrp.Client
 
 	mu      sync.RWMutex
 	oidcSet map[uint]*oidcRuntime
 	all     []models.SSOProvider
 }
 
-// NewService creates an SSO service and loads enabled providers.
-func NewService(db *gorm.DB) *Service {
-	s := &Service{db: db}
+func NewService(st *store.Store) *Service {
+	s := &Service{Store: st, rp: oidcrp.NewClient(nil)}
 	if err := s.Reload(); err != nil {
 		slog.Warn("SSO provider reload failed", "error", err)
 	}
 	return s
 }
 
-// Reload rebuilds in-memory OIDC runtimes from the database.
 func (s *Service) Reload() error {
-	var list []models.SSOProvider
-	if err := s.db.Order("id ASC").Find(&list).Error; err != nil {
+	list, err := s.Store.ListSSOProviders(context.Background())
+	if err != nil {
 		return err
 	}
 
@@ -125,67 +126,90 @@ func (s *Service) ListProviders() ([]ProviderInfo, error) {
 	return infos, nil
 }
 
-// BuildOIDCAuthURL returns the IdP authorization URL for the given provider.
-func (s *Service) BuildOIDCAuthURL(id uint, state string) (string, error) {
+func (s *Service) runtime(id uint) *oidcRuntime {
 	s.mu.RLock()
-	rt := s.oidcSet[id]
-	s.mu.RUnlock()
-	if rt == nil {
-		return "", errors.New("OIDC provider not found or not enabled")
-	}
-	return rt.oauthConfig.AuthCodeURL(state), nil
+	defer s.mu.RUnlock()
+	return s.oidcSet[id]
 }
 
-// ExchangeOIDC exchanges the authorization code and returns the username claim.
-func (s *Service) ExchangeOIDC(ctx context.Context, id uint, code string) (string, error) {
-	s.mu.RLock()
-	rt := s.oidcSet[id]
-	s.mu.RUnlock()
-	if rt == nil {
-		return "", errors.New("OIDC provider not found or not enabled")
-	}
-
+func httpClientFor(cfg OIDCConfig) *http.Client {
 	httpClient := &http.Client{Timeout: 15 * time.Second}
-	if rt.cfg.SkipTLSVerify {
+	if cfg.SkipTLSVerify {
 		httpClient.Transport = &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // admin-configured for private IdP
 		}
 	}
-	ctx = oidc.ClientContext(ctx, httpClient)
+	return httpClient
+}
 
-	tok, err := rt.oauthConfig.Exchange(ctx, code)
+func (s *Service) rpClient(cfg OIDCConfig) *oidcrp.Client {
+	c := oidcrp.NewClient(s.rp.State)
+	if len(cfg.Scopes) > 0 {
+		c.Scopes = cfg.Scopes
+	}
+	c.HTTPClient = httpClientFor(cfg)
+	return c
+}
+
+func (s *Service) rpConfig(cfg OIDCConfig) oidcrp.Config {
+	return oidcrp.Config{
+		Enabled:      true,
+		Issuer:       cfg.Issuer,
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		RedirectURL:  cfg.RedirectURL,
+	}
+}
+
+// BuildOIDCAuthURL returns the IdP authorization URL for the given provider.
+func (s *Service) BuildOIDCAuthURL(ctx context.Context, id uint, state string) (string, error) {
+	rt := s.runtime(id)
+	if rt == nil {
+		return "", errors.New("OIDC provider not found or not enabled")
+	}
+	return s.rpClient(rt.cfg).AuthCodeURL(ctx, s.rpConfig(rt.cfg), state)
+}
+
+// ExchangeOIDC exchanges the authorization code via oidcrp and returns identity claims.
+func (s *Service) ExchangeOIDC(ctx context.Context, id uint, code, state string) (*ExchangeResult, error) {
+	rt := s.runtime(id)
+	if rt == nil {
+		return nil, errors.New("OIDC provider not found or not enabled")
+	}
+	claims, err := s.rpClient(rt.cfg).Exchange(ctx, s.rpConfig(rt.cfg), code, state)
 	if err != nil {
-		return "", fmt.Errorf("exchange code: %w", err)
+		return nil, err
 	}
-	rawIDToken, ok := tok.Extra("id_token").(string)
-	if !ok || rawIDToken == "" {
-		return "", errors.New("missing id_token in token response")
-	}
-	idToken, err := rt.verifier.Verify(ctx, rawIDToken)
-	if err != nil {
-		return "", fmt.Errorf("verify id_token: %w", err)
-	}
-	var claims map[string]interface{}
-	if err := idToken.Claims(&claims); err != nil {
-		return "", fmt.Errorf("decode claims: %w", err)
-	}
-	username := pickStringClaim(claims, rt.cfg.UsernameClaim, "preferred_username", "email", "sub")
+	username := pickUsername(rt.cfg.UsernameClaim, claims)
 	if username == "" {
-		return "", errors.New("could not extract username from id_token")
+		return nil, errors.New("could not extract username from id_token")
 	}
-	return username, nil
+	return &ExchangeResult{
+		Username: username,
+		Sub:      claims.Sub,
+		Roles:    claims.Roles,
+	}, nil
 }
 
 // ListAll returns all SSO providers for admin (including disabled).
 func (s *Service) ListAll() ([]AdminProviderItem, error) {
-	var list []models.SSOProvider
-	if err := s.db.Order("id ASC").Find(&list).Error; err != nil {
+	list, err := s.Store.ListSSOProviders(context.Background())
+	if err != nil {
 		return nil, err
 	}
 	items := make([]AdminProviderItem, 0, len(list))
 	for _, p := range list {
 		var cfg map[string]interface{}
 		_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
+		if cfg == nil {
+			cfg = map[string]interface{}{}
+		}
+		if secret, _ := cfg["client_secret"].(string); strings.TrimSpace(secret) != "" {
+			cfg["client_secret_set"] = true
+			cfg["client_secret"] = ""
+		} else {
+			cfg["client_secret_set"] = false
+		}
 		items = append(items, AdminProviderItem{
 			ID:      p.ID,
 			Type:    p.Type,
@@ -199,19 +223,21 @@ func (s *Service) ListAll() ([]AdminProviderItem, error) {
 
 // GetByID loads a provider by ID.
 func (s *Service) GetByID(id uint) (*models.SSOProvider, error) {
-	var p models.SSOProvider
-	if err := s.db.First(&p, id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("SSO provider not found")
-		}
-		return nil, err
+	p, err := s.Store.GetSSOProvider(context.Background(), id)
+	if err == store.ErrNotFound {
+		return nil, fmt.Errorf("SSO provider not found")
 	}
-	return &p, nil
+	return p, err
 }
 
 // CreateProvider inserts a new SSO provider.
 func (s *Service) CreateProvider(p *models.SSOProvider) (*models.SSOProvider, error) {
-	if err := s.db.Create(p).Error; err != nil {
+	sealed, err := sealProviderConfigJSON(p.ConfigJSON, "")
+	if err != nil {
+		return nil, err
+	}
+	p.ConfigJSON = sealed
+	if err := s.Store.CreateSSOProvider(context.Background(), p); err != nil {
 		return nil, err
 	}
 	_ = s.Reload()
@@ -220,23 +246,73 @@ func (s *Service) CreateProvider(p *models.SSOProvider) (*models.SSOProvider, er
 
 // UpdateProvider updates an existing provider.
 func (s *Service) UpdateProvider(p *models.SSOProvider) error {
-	if err := s.db.Save(p).Error; err != nil {
+	prev, _ := s.GetByID(p.ID)
+	prevJSON := ""
+	if prev != nil {
+		prevJSON = prev.ConfigJSON
+	}
+	sealed, err := sealProviderConfigJSON(p.ConfigJSON, prevJSON)
+	if err != nil {
+		return err
+	}
+	p.ConfigJSON = sealed
+	if err := s.Store.UpdateSSOProvider(context.Background(), p); err != nil {
 		return err
 	}
 	return s.Reload()
+}
+
+// sealProviderConfigJSON encrypts client_secret at rest (security.MaybeEncrypt / APP_ENCRYPTION_KEY).
+// Empty or masked incoming secret keeps the previous stored value.
+func sealProviderConfigJSON(configJSON, prevJSON string) (string, error) {
+	var cfg map[string]interface{}
+	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
+		return "", fmt.Errorf("invalid config json: %w", err)
+	}
+	if cfg == nil {
+		cfg = map[string]interface{}{}
+	}
+	key := config.EncKey()
+	secret, _ := cfg["client_secret"].(string)
+	secret = strings.TrimSpace(secret)
+	if secret == "" || strings.HasPrefix(secret, "****") || secret == "********" {
+		if prevJSON != "" {
+			var prev OIDCConfig
+			if err := json.Unmarshal([]byte(prevJSON), &prev); err == nil && prev.ClientSecret != "" {
+				secret = prev.ClientSecret
+			}
+		}
+	}
+	if secret != "" {
+		enc, err := security.MaybeEncrypt(secret, key)
+		if err != nil {
+			return "", err
+		}
+		cfg["client_secret"] = enc
+	}
+	delete(cfg, "client_secret_set")
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 // SetEnabled toggles provider enabled flag.
 func (s *Service) SetEnabled(id uint, enabled bool) error {
-	if err := s.db.Model(&models.SSOProvider{}).Where("id = ?", id).Update("enabled", enabled).Error; err != nil {
+	p, err := s.GetByID(id)
+	if err != nil {
+		return err
+	}
+	p.Enabled = enabled
+	if err := s.Store.UpdateSSOProvider(context.Background(), p); err != nil {
 		return err
 	}
 	return s.Reload()
 }
 
-// DeleteProvider soft-deletes a provider.
 func (s *Service) DeleteProvider(id uint) error {
-	if err := s.db.Delete(&models.SSOProvider{}, id).Error; err != nil {
+	if err := s.Store.DeleteSSOProvider(context.Background(), id); err != nil {
 		return err
 	}
 	return s.Reload()
@@ -257,11 +333,7 @@ func ValidateProviderConfig(providerType string, cfg map[string]interface{}) str
 
 // GenerateState creates a random OIDC state value.
 func GenerateState() (string, error) {
-	b := make([]byte, 24)
-	if _, err := io.ReadFull(rand.Reader, b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	return oidcrp.RandomState()
 }
 
 func buildOIDCRuntime(p models.SSOProvider) (*oidcRuntime, error) {
@@ -269,51 +341,55 @@ func buildOIDCRuntime(p models.SSOProvider) (*oidcRuntime, error) {
 	if err := json.Unmarshal([]byte(p.ConfigJSON), &cfg); err != nil {
 		return nil, fmt.Errorf("invalid oidc config: %w", err)
 	}
+	plain, err := security.MaybeDecrypt(cfg.ClientSecret, config.EncKey())
+	if err != nil {
+		return nil, fmt.Errorf("oidc client_secret: %w", err)
+	}
+	cfg.ClientSecret = plain
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.RedirectURL == "" {
 		return nil, errors.New("issuer, client_id, and redirect_url are required")
 	}
 	if len(cfg.Scopes) == 0 {
-		cfg.Scopes = []string{oidc.ScopeOpenID, "profile", "email"}
+		cfg.Scopes = oidcrp.DefaultScopes()
 	}
 	if cfg.UsernameClaim == "" {
 		cfg.UsernameClaim = "preferred_username"
 	}
 
-	httpClient := &http.Client{Timeout: 15 * time.Second}
-	if cfg.SkipTLSVerify {
-		httpClient.Transport = &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
-		}
-	}
-	ctx := oidc.ClientContext(context.Background(), httpClient)
-
-	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
-	if err != nil {
-		return nil, fmt.Errorf("discover issuer: %w", err)
-	}
-	verifier := provider.Verifier(&oidc.Config{ClientID: cfg.ClientID})
-	oauthCfg := &oauth2.Config{
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.ClientSecret,
-		Endpoint:     provider.Endpoint(),
-		RedirectURL:  cfg.RedirectURL,
-		Scopes:       cfg.Scopes,
-	}
-	return &oidcRuntime{
-		id:          p.ID,
-		name:        p.Name,
-		cfg:         cfg,
-		provider:    provider,
-		verifier:    verifier,
-		oauthConfig: oauthCfg,
-	}, nil
+	// Discovery deferred to first AuthCodeURL/Exchange via oidcrp.
+	return &oidcRuntime{id: p.ID, name: p.Name, cfg: cfg}, nil
 }
 
-func pickStringClaim(claims map[string]interface{}, names ...string) string {
-	for _, n := range names {
-		if v, ok := claims[n].(string); ok && v != "" {
+func pickUsername(preferredClaim string, claims *oidcrp.Claims) string {
+	switch preferredClaim {
+	case "email":
+		if v := strings.TrimSpace(claims.Email); v != "" {
+			return v
+		}
+	case "sub":
+		if v := strings.TrimSpace(claims.Sub); v != "" {
+			return v
+		}
+	case "name":
+		if v := strings.TrimSpace(claims.Name); v != "" {
 			return v
 		}
 	}
-	return ""
+	if v := strings.TrimSpace(claims.PreferredUsername); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(claims.Email); v != "" {
+		return v
+	}
+	return strings.TrimSpace(claims.Sub)
+}
+
+// ResolveLocalRole maps IdP roles onto admin/operator/viewer.
+func ResolveLocalRole(sub string, roles []string) models.UserRole {
+	role := oidcrp.ResolveLocalRoleMapped("", "", sub, roles, oidcrp.DefaultLadder(), oidcrp.IdentityAliases())
+	parsed, ok := models.ParseRole(role)
+	if !ok {
+		return models.RoleViewer
+	}
+	return parsed
 }

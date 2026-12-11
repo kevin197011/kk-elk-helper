@@ -6,169 +6,175 @@
 package notifier
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
-// TeamsClient sends Adaptive Card alerts to a Teams webhook.
-type TeamsClient struct {
-	webhookURL string
-	httpClient *http.Client
-}
-
-// NewTeamsClient creates a Teams webhook client.
-func NewTeamsClient(webhookURL string) *TeamsClient {
-	return &TeamsClient{
-		webhookURL: webhookURL,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+// IsTeamsWebhook reports Power Automate / Workflows or legacy Office Incoming Webhook URLs.
+func IsTeamsWebhook(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	path := strings.ToLower(u.Path)
+	switch {
+	case strings.HasSuffix(host, "logic.azure.com"):
+		return true
+	case strings.Contains(host, "api.powerplatform.com"):
+		return true
+	case strings.Contains(host, "powerautomate.com"):
+		return true
+	case strings.Contains(host, "webhook.office.com"):
+		return true
+	case strings.Contains(host, "outlook.office.com") && strings.Contains(path, "webhook"):
+		return true
+	case strings.Contains(path, "/workflows/") && strings.Contains(path, "/triggers/"):
+		return true
+	default:
+		return false
 	}
 }
 
-// SendAlert posts an Adaptive Card to the Teams webhook. HTTP 2xx is success.
-func (tc *TeamsClient) SendAlert(ruleName, indexName string, logs []map[string]interface{}, logCount int, fromTime, toTime time.Time, retryTimes int) error {
+func isTeamsWorkflowsURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	path := strings.ToLower(u.Path)
+	switch {
+	case strings.HasSuffix(host, "logic.azure.com"):
+		return true
+	case strings.Contains(host, "api.powerplatform.com"):
+		return true
+	case strings.Contains(host, "powerautomate.com"):
+		return true
+	case strings.Contains(path, "/workflows/") && strings.Contains(path, "/triggers/"):
+		return true
+	default:
+		return false
+	}
+}
+
+func buildTeamsAlertPayload(ruleName, indexName string, logs []map[string]interface{}, logCount int, fromTime, toTime time.Time, webhookURL string) map[string]interface{} {
 	if logCount <= 0 {
 		logCount = len(logs)
 	}
-	if retryTimes < 1 {
-		retryTimes = 1
-	}
-
-	slog.Info("Sending alert to Teams", "rule_name", ruleName, "index_name", indexName, "log_count", logCount, "retry_times", retryTimes)
-	payload := tc.buildMessage(ruleName, indexName, logs, logCount, fromTime, toTime)
-
-	for attempt := 1; attempt <= retryTimes; attempt++ {
-		body, err := json.Marshal(payload)
-		if err != nil {
-			return fmt.Errorf("failed to marshal teams message: %w", err)
-		}
-
-		req, err := http.NewRequest("POST", tc.webhookURL, bytes.NewReader(body))
-		if err != nil {
-			return fmt.Errorf("failed to create teams request: %w", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := tc.httpClient.Do(req)
-		if err != nil {
-			slog.Warn("Teams request failed", "rule_name", ruleName, "attempt", attempt, "error", err)
-			if attempt < retryTimes {
-				time.Sleep(backoffWithJitter(attempt))
-				continue
-			}
-			return fmt.Errorf("failed to send to Teams after %d attempts: %w", retryTimes, err)
-		}
-
-		respBody, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			slog.Info("Alert sent successfully to Teams", "rule_name", ruleName, "attempt", attempt, "status_code", resp.StatusCode)
-			return nil
-		}
-
-		slog.Warn("Teams webhook non-2xx", "rule_name", ruleName, "attempt", attempt, "status_code", resp.StatusCode, "body", string(respBody))
-		if attempt < retryTimes {
-			time.Sleep(backoffWithJitter(attempt))
-			continue
-		}
-		return fmt.Errorf("teams webhook error status=%d body=%s", resp.StatusCode, truncate(string(respBody), 200))
-	}
-	return fmt.Errorf("failed to send to Teams after %d attempts", retryTimes)
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
-}
-
-func (tc *TeamsClient) buildMessage(ruleName, indexName string, logs []map[string]interface{}, logCount int, fromTime, toTime time.Time) map[string]interface{} {
-	facts := []map[string]string{
-		{"title": "规则", "value": ruleName},
-		{"title": "索引", "value": indexName},
-		{"title": "数量", "value": fmt.Sprintf("%d", logCount)},
-		{"title": "时间", "value": fmt.Sprintf("%s ~ %s", formatTime(fromTime), formatTime(toTime))},
-	}
-
-	body := []map[string]interface{}{
-		{
-			"type":   "TextBlock",
-			"text":   "🚨 ELK Helper 告警",
-			"weight": "Bolder",
-			"size":   "Medium",
-			"wrap":   true,
-		},
-		{
-			"type": "FactSet",
-			"facts": facts,
-		},
-	}
-
+	title := fmt.Sprintf("KKELK 告警：%s", ruleName)
+	var b strings.Builder
+	fmt.Fprintf(&b, "索引：%s\n命中：%d 条\n时间：%s ~ %s\n", indexName, logCount, formatTime(fromTime), formatTime(toTime))
 	limit := 3
 	if len(logs) < limit {
 		limit = len(logs)
 	}
 	for i := 0; i < limit; i++ {
-		body = append(body, map[string]interface{}{
-			"type": "TextBlock",
-			"text": fmt.Sprintf("**日志 #%d**\n%s", i+1, teamsLogSummary(logs[i])),
-			"wrap": true,
-		})
+		msg := teamsLogPreview(logs[i])
+		if msg == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\n[%d] %s", i+1, msg)
+	}
+	body := strings.TrimSpace(b.String())
+
+	if isTeamsWorkflowsURL(webhookURL) {
+		card := map[string]interface{}{
+			"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+			"type":    "AdaptiveCard",
+			"version": "1.4",
+			"body": []interface{}{
+				map[string]interface{}{
+					"type":   "TextBlock",
+					"text":   title,
+					"weight": "Bolder",
+					"size":   "Medium",
+					"wrap":   true,
+				},
+				map[string]interface{}{
+					"type": "TextBlock",
+					"text": body,
+					"wrap": true,
+				},
+			},
+			"fallbackText": title,
+		}
+		return map[string]interface{}{
+			"type": "message",
+			"attachments": []interface{}{
+				map[string]interface{}{
+					"contentType": "application/vnd.microsoft.card.adaptive",
+					"contentUrl":  nil,
+					"content":     card,
+				},
+			},
+		}
 	}
 
-	card := map[string]interface{}{
-		"type":    "AdaptiveCard",
-		"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-		"version": "1.4",
-		"body":    body,
-	}
-
-	// Teams Incoming Webhook / Workflows accept Adaptive Card wrapped as attachments.
+	// Legacy Office 365 Incoming Webhook MessageCard.
 	return map[string]interface{}{
-		"type": "message",
-		"attachments": []map[string]interface{}{
-			{
-				"contentType": "application/vnd.microsoft.card.adaptive",
-				"contentUrl":  nil,
-				"content":     card,
+		"@type":      "MessageCard",
+		"@context":   "http://schema.org/extensions",
+		"themeColor": "E74C3C",
+		"summary":    title,
+		"sections": []interface{}{
+			map[string]interface{}{
+				"activityTitle": title,
+				"text":          body,
 			},
 		},
 	}
 }
 
-func teamsLogSummary(log map[string]interface{}) string {
-	parts := []string{}
-	add := func(label string, keys ...string) {
-		for _, k := range keys {
-			if v, ok := log[k]; ok && v != nil {
-				s := strings.TrimSpace(fmt.Sprintf("%v", v))
-				if s != "" {
-					parts = append(parts, fmt.Sprintf("%s: %s", label, s))
-					return
+// BuildTeamsTestPayload builds a Teams test message (Workflows Adaptive Card or MessageCard).
+func BuildTeamsTestPayload(webhookURL string) map[string]interface{} {
+	title := "KKELK 连接测试"
+	body := "测试消息：KKELK Teams Webhook 连接成功"
+	if isTeamsWorkflowsURL(webhookURL) {
+		card := map[string]interface{}{
+			"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+			"type":    "AdaptiveCard",
+			"version": "1.4",
+			"body": []interface{}{
+				map[string]interface{}{"type": "TextBlock", "text": title, "weight": "Bolder", "wrap": true},
+				map[string]interface{}{"type": "TextBlock", "text": body, "wrap": true},
+			},
+			"fallbackText": title,
+		}
+		return map[string]interface{}{
+			"type": "message",
+			"attachments": []interface{}{
+				map[string]interface{}{
+					"contentType": "application/vnd.microsoft.card.adaptive",
+					"contentUrl":  nil,
+					"content":     card,
+				},
+			},
+		}
+	}
+	return map[string]interface{}{
+		"@type":      "MessageCard",
+		"@context":   "http://schema.org/extensions",
+		"themeColor": "3498DB",
+		"summary":    title,
+		"sections": []interface{}{
+			map[string]interface{}{"activityTitle": title, "text": body},
+		},
+	}
+}
+
+func teamsLogPreview(log map[string]interface{}) string {
+	for _, key := range []string{"message", "msg", "log", "error.message", "ERROR_MESSAGE"} {
+		if v, ok := log[key]; ok {
+			s := strings.TrimSpace(fmt.Sprint(v))
+			if s != "" && s != "<nil>" {
+				if len(s) > 200 {
+					return s[:200] + "…"
 				}
+				return s
 			}
 		}
 	}
-	add("time", "@timestamp")
-	add("request", "request", "url", "path")
-	add("code", "response_code", "status")
-	add("module", "module")
-	add("node", "node_ip", "host")
-	add("msg", "message", "msg")
-	if len(parts) == 0 {
-		b, _ := json.Marshal(log)
-		s := string(b)
-		if len(s) > 240 {
-			s = s[:240] + "..."
-		}
-		return s
-	}
-	return strings.Join(parts, " | ")
+	return ""
 }

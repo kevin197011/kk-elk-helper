@@ -3,6 +3,7 @@
 # This software is released under the MIT License.
 # https://opensource.org/licenses/MIT
 
+# Compose run / git push: use Rakefile (`rake run`, `rake push`). This Makefile is local build/test helpers only.
 .PHONY: help docker-build docker-up docker-down docker-logs docker-restart clean
 
 help:

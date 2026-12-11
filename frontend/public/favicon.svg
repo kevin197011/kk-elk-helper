@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <!-- Solid, high-contrast icon for small sizes -->
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#165dff" />
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0d9488" />
 
   <!-- Bold K mark (legible at 16px) -->
   <g transform="translate(32, 32)">

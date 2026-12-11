@@ -1,0 +1,3 @@
+# Deprecated: bumping this file no longer forces all image builds.
+# Use Actions → Docker Images → Run workflow (optional images= filter),
+# or push a real change under kkcore/go|web (rebuilds all dependents).

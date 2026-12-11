@@ -1,76 +1,143 @@
-// Copyright (c) 2025 kk
+// Copyright (c) 2026 kk
 //
 // This software is released under the MIT License.
 // https://opensource.org/licenses/MIT
 
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './contexts/AuthContext';
-import ErrorBoundary from './components/ErrorBoundary';
-import ProtectedRoute from './components/ProtectedRoute';
-import Layout from './components/Layout';
-import LoginPage from './pages/LoginPage';
-import RulesPage from './pages/RulesPage';
-import AlertsPage from './pages/AlertsPage';
-import DashboardPage from './pages/DashboardPage';
-import RuleEditPage from './pages/RuleEditPage';
-import ESConfigPage from './pages/ESConfigPage';
-import ChannelsPage from './pages/ChannelsPage';
-import CleanupConfigPage from './pages/CleanupConfigPage';
-import UsersPage from './pages/UsersPage';
-import SsoCallbackPage from './pages/SsoCallbackPage';
-import SsoConfigPage from './pages/SsoConfigPage';
-import AdminRoute from './components/AdminRoute';
+import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { useCallback } from "react";
+import { api, clearToken, useSession, i18nT } from "@kkcore/web";
+import { can, canWrite, type User } from "./lib/types";
+import { unwrapData } from "./lib/util";
+import { RoleCtx } from "./lib/role";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Shell } from "./components/Shell";
+import { Login } from "./pages/Login";
+import { SsoCallback } from "./pages/SsoCallback";
+import { Dashboard } from "./pages/Dashboard";
+import { Rules } from "./pages/Rules";
+import { Alerts } from "./pages/Alerts";
+import { Sources } from "./pages/Sources";
+import { Channels } from "./pages/Channels";
+import { Users } from "./pages/Users";
+import { Roles } from "./pages/Roles";
+import { Authorizations } from "./pages/Authorizations";
+import { Settings } from "./pages/Settings";
 
-function App() {
-  return (
-    <ErrorBoundary>
-      <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/sso-callback" element={<SsoCallbackPage />} />
-            <Route
-              path="/*"
-              element={
-                <ProtectedRoute>
-                  <Layout>
-                    <Routes>
-                      <Route path="/" element={<DashboardPage />} />
-                      <Route path="/rules" element={<RulesPage />} />
-                      <Route path="/rules/new" element={<RuleEditPage />} />
-                      <Route path="/rules/:id/edit" element={<RuleEditPage />} />
-                      <Route path="/alerts" element={<AlertsPage />} />
-                      <Route path="/es-configs" element={<ESConfigPage />} />
-                      <Route path="/channels" element={<ChannelsPage />} />
-                <Route path="/lark-configs" element={<Navigate to="/channels" replace />} />
-                      <Route path="/cleanup-config" element={<CleanupConfigPage />} />
-                      <Route
-                        path="/users"
-                        element={
-                          <AdminRoute>
-                            <UsersPage />
-                          </AdminRoute>
-                        }
-                      />
-                      <Route
-                        path="/sso-config"
-                        element={
-                          <AdminRoute>
-                            <SsoConfigPage />
-                          </AdminRoute>
-                        }
-                      />
-                      <Route path="*" element={<Navigate to="/" replace />} />
-                    </Routes>
-                  </Layout>
-                </ProtectedRoute>
-              }
-            />
-          </Routes>
-        </BrowserRouter>
-      </AuthProvider>
-    </ErrorBoundary>
-  );
+function AuthedApp() {
+	const nav = useNavigate();
+	const fetchMe = useCallback(async () => {
+		const user = unwrapData<User>(await api<User>("/auth/me"));
+		if (user.id == null || !user.username || !user.role)
+			throw new Error("invalid session");
+		return user;
+	}, []);
+	const { user, booting, clearSession } = useSession(fetchMe);
+
+	async function logout() {
+		try {
+			await api("/auth/logout", { method: "POST" });
+		} catch {
+			/* ignore */
+		}
+		clearToken();
+		clearSession();
+		nav("/login");
+	}
+
+	if (booting) return <p className="loading">{i18nT("common.loading")}</p>;
+	if (!user) return <Navigate to="/login" replace />;
+
+	const isAdmin = user.role === "admin" || can(user, "roles:write");
+
+	return (
+		<ErrorBoundary>
+			<RoleCtx.Provider value={{ canWrite: canWrite(user.role), isAdmin }}>
+				<Shell user={user} onLogout={logout}>
+					<Routes>
+						<Route index element={<Dashboard />} />
+						<Route path="rules" element={<Rules />} />
+						<Route
+							path="rules/new"
+							element={<Navigate to="/rules" replace />}
+						/>
+						<Route
+							path="rules/:id/edit"
+							element={<Navigate to="/rules" replace />}
+						/>
+						<Route path="alerts" element={<Alerts />} />
+						<Route path="sources" element={<Sources />} />
+						<Route path="channels" element={<Channels />} />
+						<Route
+							path="settings"
+							element={
+								can(user, "settings:write") ? (
+									<Settings />
+								) : (
+									<Navigate to="/" replace />
+								)
+							}
+						/>
+						<Route
+							path="users"
+							element={
+								can(user, "users:read") || can(user, "users:write") ? (
+									<Users currentUser={user} />
+								) : (
+									<Navigate to="/" replace />
+								)
+							}
+						/>
+						<Route
+							path="roles"
+							element={
+								can(user, "roles:read") ? (
+									<Roles />
+								) : (
+									<Navigate to="/" replace />
+								)
+							}
+						/>
+						<Route
+							path="authorizations"
+							element={
+								can(user, "roles:write") ? (
+									<Authorizations />
+								) : (
+									<Navigate to="/" replace />
+								)
+							}
+						/>
+						{/* legacy paths */}
+						<Route
+							path="es-configs"
+							element={<Navigate to="/sources" replace />}
+						/>
+						<Route
+							path="lark-configs"
+							element={<Navigate to="/channels" replace />}
+						/>
+						<Route
+							path="sso-config"
+							element={<Navigate to="/settings" replace />}
+						/>
+						<Route
+							path="cleanup-config"
+							element={<Navigate to="/settings" replace />}
+						/>
+						<Route path="*" element={<Navigate to="/" replace />} />
+					</Routes>
+				</Shell>
+			</RoleCtx.Provider>
+		</ErrorBoundary>
+	);
 }
 
-export default App;
+export default function App() {
+	return (
+		<Routes>
+			<Route path="/login" element={<Login />} />
+			<Route path="/sso-callback" element={<SsoCallback />} />
+			<Route path="/*" element={<AuthedApp />} />
+		</Routes>
+	);
+}

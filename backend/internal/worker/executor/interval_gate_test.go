@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kk/elk-helper/backend/internal/models"
+	"github.com/kevin197011/kkelk/internal/models"
 )
 
 func TestComputeESWindowStart_neverSucceededUsesFullInterval(t *testing.T) {
